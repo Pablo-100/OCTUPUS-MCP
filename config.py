@@ -100,6 +100,9 @@ SOURCE_WEIGHTS = {
     "phishtank": 10,
     "cisa_kev": 10,
     "dnsbl": 12,
+    # Age d'enregistrement : un signal reel, jamais probant seul.
+    # Millions de domaines legitimes crees chaque mois.
+    "rdap": 10,
     "talos": 8,
     "ipvoid": 8,
     "hybrid_analysis": 8,
@@ -181,7 +184,7 @@ GREYNOISE_BENIGN_ADJUSTMENT = -15
 #
 # Toute autre source non datee releve de l'inconnu, traite par
 # TEMPORAL_COVERAGE_FLOOR ci-dessous.
-FRESHNESS_EXACT_SOURCES = {"dnsbl", "malpedia"}
+FRESHNESS_EXACT_SOURCES = {"dnsbl", "malpedia", "rdap"}
 
 # --- Couverture temporelle : plancher du facteur de confiance ---
 #
@@ -205,6 +208,9 @@ NARROW_COVERAGE_SOURCES = {
     "feodo", "spamhaus", "urlhaus", "malwarebazaar", "threatfox",
     "cybercrimetracker", "phishtank", "cisa_kev", "malpedia",
     "openphish", "malshare", "cape_sandbox", "anyrun", "joesandbox",
+    # Un domaine ancien ne prouve rien : le silence de RDAP ne doit
+    # pas peser plein au denominateur.
+    "rdap",
 }
 NARROW_MISS_WEIGHT_FACTOR = 0.25
 
@@ -306,6 +312,10 @@ RATE_LIMITS = {
     "malshare": RateLimit(per_day=2000, min_interval_s=1.0),
     # Le flux OpenPhish n'est telecharge qu'une fois par heure.
     "openphish": RateLimit(min_interval_s=5.0),
+    # Les conditions RDAP des registres prevoient un etranglement et
+    # interdisent l'interrogation en masse. Une requete par indicateur,
+    # espacee de trois secondes, y repond sans ambiguite.
+    "rdap": RateLimit(per_minute=20, min_interval_s=3.0),
     # Redaction externe : mesure sur le palier gratuit d'apinex.bond,
     # deux requetes rapprochees sur trois repartent en HTTP 429. Le
     # defaut de 0,5 s gaspillait donc une analyse sur deux. La narration

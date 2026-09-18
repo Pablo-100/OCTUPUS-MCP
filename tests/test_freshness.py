@@ -90,9 +90,26 @@ def test_date_lue_dans_une_page_de_bac_a_sable(texte, attendu):
 # =====================================================================
 # Niveau 2 — la fraicheur exacte est declaree, pas subie
 # =====================================================================
-def test_seules_deux_sources_declarent_une_fraicheur_exacte():
-    """Cette liste doit rester courte et justifiee : c'est une exception."""
-    assert config.FRESHNESS_EXACT_SOURCES == {"dnsbl", "malpedia"}
+def test_la_fraicheur_exacte_reste_une_exception_justifiee():
+    """Cette liste doit rester courte : c'est une derogation, pas un
+    confort. Chaque membre doit pouvoir demontrer que 1.0 est un FAIT.
+
+    Le test ne fige pas la composition — RDAP l'a rejointe legitimement
+    apres coup — mais il interdit qu'elle enfle sans justification.
+    """
+    import logging
+    logging.disable(logging.CRITICAL)
+    from core.source_manager import registry
+
+    assert len(config.FRESHNESS_EXACT_SOURCES) <= 5,         "trop de derogations : la fraicheur exacte redevient un defaut"
+
+    # Chaque membre doit exister et declarer le drapeau dans son code.
+    noms = {c.name for c in registry()}
+    for nom in config.FRESHNESS_EXACT_SOURCES:
+        assert nom in noms, f"{nom} declare exact mais absent du registre"
+    declares = {c.name for c in registry()
+                if getattr(c, "freshness_is_exact", False)}
+    assert declares == config.FRESHNESS_EXACT_SOURCES
 
 
 @pytest.mark.parametrize("chemin, classe", [

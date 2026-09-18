@@ -76,6 +76,7 @@ def _build_registry() -> list:
     _add("tools.apis.malwarebazaar", "MalwareBazaarConnector")
     _add("tools.apis.phishtank", "PhishTankConnector")
     _add("tools.apis.dnsbl", "DNSBLConnector")
+    _add("tools.apis.rdap", "RDAPConnector")
     _add("tools.apis.openphish", "OpenPhishConnector")
     _add("tools.apis.malshare", "MalshareConnector")
     _add("tools.apis.cape_sandbox", "CAPESandboxConnector")
