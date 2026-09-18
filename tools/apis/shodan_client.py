@@ -19,7 +19,7 @@ from core.http_client import client
 from core.models import IOC, SourceResult
 from core.sanitizer import sanitize_text
 from core.tlp import TLPGate
-from tools.apis.base import Connector
+from tools.apis.base import Connector, parse_date
 
 INTERNETDB = "https://internetdb.shodan.io"
 SHODAN_API = "https://api.shodan.io"
@@ -100,6 +100,10 @@ class InternetDBConnector(Connector):
                      for h in (payload.get("hostnames") or [])][:10]
 
         score, notes = _assess(ports, vulns, tags)
+        # Shodan date ses scans : une exposition relevee il y a trois mois
+        # ne vaut pas celle d'hier, et le moteur doit pouvoir en tenir
+        # compte au lieu de tout traiter comme actuel.
+        vu_le = parse_date(payload.get("last_update"))
         data = {
             "ports": sorted(ports)[:40],
             "port_count": len(ports),
@@ -160,6 +164,6 @@ class ShodanConnector(Connector):
             "tags": tags,
         }
         if score > 0:
-            return self.ok(score=score, data=data, evidence=notes)
-        return self.clean(data=data,
+            return self.ok(score=score, observed_at=vu_le, data=data, evidence=notes)
+        return self.clean(observed_at=vu_le, data=data,
                           evidence=notes or ["Shodan : exposition sans signal."])

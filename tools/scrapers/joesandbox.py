@@ -118,6 +118,7 @@ class JoeSandboxConnector(ScraperConnector):
 
         return self.ok(
             score=score,
+            observed_at=self._date_de_page(texte),
             data={
                 "threat_score": brut,
                 "verdict": libelle,

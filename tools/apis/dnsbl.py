@@ -124,6 +124,10 @@ class DNSBLConnector(Connector):
     supports = {IOCType.IP}
     # Agrege sept listes noires interrogees par DNS : plus qu'une
     # source unique, moins qu'un moteur multi-editeurs.
+    # Une requete DNS en direct : la reponse EST l'etat courant de la
+    # liste. Il n'y a pas d'observation anterieure a dater, et 1.0 est un
+    # fait, pas une hypothese. Voir config.FRESHNESS_EXACT_SOURCES.
+    freshness_is_exact = True
     weight = 12
     cost = 0
     rate_limit = config.RateLimit(min_interval_s=0.3)

@@ -136,6 +136,11 @@ class Analysis:
     mitre_techniques: list[dict] = field(default_factory=list)
     adjustments: list[dict] = field(default_factory=list)
     tlp_summary: dict = field(default_factory=dict)
+    # Part du poids repondant qui date reellement ses observations, et
+    # liste de celles qui ne le font pas. Sans ces deux champs, la
+    # baisse de confiance serait inexplicable pour le lecteur.
+    temporal_coverage: float = 1.0
+    undated_sources: list = field(default_factory=list)
     degraded: bool = False
     degraded_notice: str | None = None
     narrative: str | None = None

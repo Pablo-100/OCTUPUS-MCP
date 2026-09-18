@@ -105,6 +105,36 @@ class ScraperConnector(Connector):
                     continue
         return None
 
+    # Les pages publiques de bac a sable portent le plus souvent une date
+    # d'analyse. Elle n'est ni garantie ni normalisee : on la lit quand
+    # elle est la, et on laisse la source non datee sinon — le niveau 3
+    # du traitement de la fraicheur s'en charge.
+    _RE_DATE = re.compile(
+        r"(20\d{2}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?))?")
+
+    @classmethod
+    def _date_de_page(cls, texte: str):
+        """Date d'analyse lue dans la page, ou None.
+
+        La PLUS RECENTE est retenue : une page de rapport cite souvent
+        plusieurs dates (soumission, analyse, mise a jour de la base), et
+        c'est la derniere observation qui compte pour la fraicheur.
+        """
+        from tools.apis.base import parse_date
+        candidates = []
+        for m in cls._RE_DATE.finditer(texte[:20000]):
+            brut = m.group(1) + ("T" + m.group(2) if m.group(2) else "")
+            d = parse_date(brut)
+            if d is not None:
+                candidates.append(d)
+        if not candidates:
+            return None
+        from datetime import datetime, timezone
+        maintenant = datetime.now(timezone.utc)
+        # Une date future est une erreur de lecture, pas une observation.
+        passees = [d for d in candidates if d <= maintenant]
+        return max(passees) if passees else None
+
     def partial(self, reason: str) -> SourceResult:
         """La source n'a pas pu etre lue. Classe l'incident, sans drame.
 

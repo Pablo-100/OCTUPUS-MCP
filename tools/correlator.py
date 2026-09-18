@@ -32,9 +32,24 @@ def freshness_factor(observed_at: datetime | None, half_life_days: float) -> flo
     """Facteur de decroissance fi de la formule.
 
     Une observation d'aujourd'hui vaut 1,0 ; une observation vieille d'une
-    demi-vie vaut 0,5 ; deux demi-vies, 0,25. Une source qui ne date pas
-    son observation est consideree comme actuelle — c'est le cas des feeds
-    locaux, qui ne contiennent par construction que des entrees vivantes.
+    demi-vie vaut 0,5 ; deux demi-vies, 0,25.
+
+    Une source qui ne date pas son observation est traitee comme actuelle,
+    FAUTE DE MIEUX. Ce n'est pas une propriete du systeme, c'est un defaut
+    d'information, et il ne doit pas etre presente comme autre chose :
+
+      * la plupart des sources datent desormais leur reponse — un feed
+        local par la date de son fichier, Shodan par last_update, un flux
+        par l'heure de son telechargement ;
+      * deux sources declarent une fraicheur EXACTE, et seulement
+        celles-la : voir config.FRESHNESS_EXACT_SOURCES ;
+      * le residu reellement inconnu ne change pas le score — ne pas
+        connaitre la date d'une observation ne la rend pas fausse — mais
+        fait baisser la CONFIANCE, via config.TEMPORAL_COVERAGE_FLOOR.
+
+    L'argument « les feeds ne contiennent que des entrees vivantes » est
+    vrai POUR UN FEED. Il ne justifie rien au-dela, et ne doit plus servir
+    de justification par defaut a toute source muette.
     """
     if observed_at is None:
         return 1.0
@@ -231,8 +246,29 @@ def correlate(ioc: IOC, results: list[SourceResult]) -> Analysis:
     # Ce facteur traduit cette difference dans le chiffre publie.
     breadth = min(1.0, len(responding) / float(config.EARLY_STOP_MIN_SOURCES))
 
+    # Couverture temporelle. Une source qui ne date pas son observation
+    # est traitee comme actuelle faute de mieux — c'est une hypothese, et
+    # elle doit se voir. Elle ne touche pas au score : ne pas connaitre
+    # la date d'une observation ne la rend pas fausse, et penaliser un
+    # verdict de bac a sable pour cette raison serait une faute
+    # d'analyse. Elle pese sur la confiance, qui dit precisement a quel
+    # point un verdict est solide.
+    poids_repondant = sum(float(r.weight) for r in responding) or 1.0
+    poids_date = sum(
+        float(r.weight) for r in responding
+        if r.observed_at is not None or r.source in config.FRESHNESS_EXACT_SOURCES
+    )
+    part_datee = min(1.0, poids_date / poids_repondant)
+    plancher = config.TEMPORAL_COVERAGE_FLOOR
+    temporal = plancher + (1.0 - plancher) * part_datee
+
     analysis.score = score
-    analysis.confidence = round(coverage * concordance * breadth, 4)
+    analysis.confidence = round(coverage * concordance * breadth * temporal, 4)
+    analysis.temporal_coverage = round(part_datee, 4)
+    analysis.undated_sources = sorted(
+        r.source for r in responding
+        if r.observed_at is None and r.source not in config.FRESHNESS_EXACT_SOURCES
+    )
     analysis.band, analysis.recommended_action = config.band_for_score(score)
     analysis.adjustments = adjustments
 
@@ -250,6 +286,10 @@ def correlate(ioc: IOC, results: list[SourceResult]) -> Analysis:
         "coverage": round(coverage, 4),
         "concordance": round(concordance, 4),
         "breadth": round(breadth, 4),
+        "temporal_coverage": round(part_datee, 4),
+        "temporal_factor": round(temporal, 4),
+        "temporal_floor": plancher,
+        "undated_sources": analysis.undated_sources,
         "sources_responding": len(responding),
         "sources_attempted": len(attempted),
     }
@@ -301,6 +341,10 @@ def explain(analysis: Analysis) -> str:
         f"confiance {analysis.confidence:.0%}",
         "",
         f"Formule    : {comp['formula']}",
+        (f"Non datees : {', '.join(comp['undated_sources'])} — traitees comme "
+         f"actuelles faute de mieux ; le score n'en depend pas, la confiance si."
+         if comp["undated_sources"] else
+         "Fraicheur  : toutes les sources datent leur reponse."),
         f"Demi-vie   : {comp['half_life_days']:.0f} jours",
         "",
         "Contributions source par source :",
@@ -330,7 +374,10 @@ def explain(analysis: Analysis) -> str:
         f"({comp['sources_responding']}/{comp['sources_attempted']} sources)",
         f"  Concordance  = {comp['concordance']:.3f}",
         f"  Ampleur      = {comp.get('breadth', 1.0):.3f}",
-        f"  Confiance    = couverture x concordance x ampleur "
+        f"  Temporel     = {comp.get('temporal_factor', 1.0):.3f}  "
+        f"({comp.get('temporal_coverage', 1.0):.0%} du poids date, "
+        f"plancher {comp.get('temporal_floor', 1.0):.2f})",
+        f"  Confiance    = couverture x concordance x ampleur x temporel "
         f"= {analysis.confidence:.3f}",
     ]
     if analysis.degraded_notice:

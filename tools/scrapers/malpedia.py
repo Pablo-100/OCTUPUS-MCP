@@ -41,6 +41,10 @@ class MalpediaConnector(ScraperConnector):
     name = "malpedia"
     domain = "malpedia.caad.fkie.fraunhofer.de"
     supports = {IOCType.HASH_MD5, IOCType.HASH_SHA1, IOCType.HASH_SHA256}
+    # Documentation d'une famille de malware : elle ne se perime pas. La
+    # description d'Emotet d'il y a six mois vaut celle d'aujourd'hui.
+    # 1.0 est donc exact. Voir config.FRESHNESS_EXACT_SOURCES.
+    freshness_is_exact = True
     weight = 7
     cost = 0
     rate_limit = config.RateLimit(min_interval_s=2.5)

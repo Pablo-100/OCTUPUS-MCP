@@ -23,7 +23,7 @@ _BASE = "https://www.urlvoid.com/scan"
 _RATIO_PATTERNS = [
     r"Detections?\s*Counts?.{0,240}?>\s*(\d{1,3})\s*/\s*(\d{1,3})\s*<",
     r"Detections?\s*Counts?.{0,240}?(\d{1,3})\s*/\s*(\d{1,3})",
-    r"(\d{1,3})\s*/\s*(\d{1,3})\s*(?:detections?|blacklists?|engines?)",
+    r"(\d{1,3})\s*/\s*(\d{1,3})\s*(?:detections?|blacklists?|engines?)",
 ]
 
 

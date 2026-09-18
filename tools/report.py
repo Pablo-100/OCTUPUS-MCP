@@ -263,6 +263,23 @@ def generate(analyses: list[Analysis], *, out_path: str | Path | None = None,
             .replace("<", "&lt;").replace(">", "&gt;")
             .replace("\n", "<br/>"), mono))
 
+        # Couverture temporelle — une confiance abaissee doit etre
+        # explicable. Sans cette mention, le lecteur du rapport verrait un
+        # chiffre plus bas sans savoir pourquoi, et pourrait conclure a
+        # une faiblesse du verdict la ou il ne s'agit que d'une lacune de
+        # datation.
+        if getattr(a, "undated_sources", None):
+            story.append(Spacer(1, 2 * mm))
+            noms = ", ".join(a.undated_sources)
+            story.append(Paragraph(
+                "<b>Fraicheur inconnue</b> — "
+                f"{len(a.undated_sources)} source(s) ne datent pas leur "
+                f"reponse : {noms}. Elles sont traitees comme actuelles faute "
+                "de mieux. Le score n'en depend pas : ne pas connaitre la date "
+                "d'une observation ne la rend pas fausse. La confiance, elle, "
+                f"en tient compte ({a.temporal_coverage:.0%} du poids est date).",
+                body))
+
         if a.mitre_techniques:
             story.append(Spacer(1, 2 * mm))
             story.append(Paragraph("<b>Rattachement MITRE ATT&amp;CK</b>", body))

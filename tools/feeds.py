@@ -62,6 +62,19 @@ class FeedIndex:
                 return None
         return self._data
 
+    def observed_at(self):
+        """Date de derniere mise a jour du fichier de feed.
+
+        Un feed ne contient que des entrees vivantes : sa date de
+        fraicheur est donc celle du telechargement, pas une hypothese.
+        Sans cette methode, une correspondance Spamhaus etait traitee
+        comme observee a l'instant, quel que soit l'age du fichier.
+        """
+        if not self.available:
+            return None
+        from datetime import datetime, timezone
+        return datetime.fromtimestamp(self.path.stat().st_mtime, tz=timezone.utc)
+
     def age_days(self) -> float | None:
         if not self.available:
             return None
@@ -274,6 +287,7 @@ class SpamhausFeedConnector(Connector):
             if addr.version == net.version and addr in net:
                 return self.ok(
                     score=0.9,
+                    observed_at=SPAMHAUS.observed_at(),
                     data={"network": str(net), "listing": label},
                     evidence=[
                         f"Spamhaus DROP : l'adresse appartient a la plage {net}, "

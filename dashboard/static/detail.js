@@ -365,6 +365,14 @@
       h += `</div>`;
     }
 
+    // Le facteur temporel est ce qui relie la couverture a la confiance
+    // publiee : sans lui, la baisse serait inexplicable.
+    if (a.temporal_factor != null) {
+      h += `<p class="rien">${t("fr.temporalFactor", {
+        p: Math.round((a.temporal_coverage || 0) * 100) + " %",
+        f: a.temporal_factor.toFixed(3) })}</p>`;
+    }
+
     if (sansDate.length) {
       // Point important : une source sans date est traitee comme
       // parfaitement fraiche. C'est une hypothese du moteur, pas un

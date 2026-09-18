@@ -162,9 +162,35 @@ Redémarrer Claude Desktop. Les 9 outils apparaissent dans le menu des outils.
 ## Le calcul du score
 
 ```
-Score = 100 × Σ(wᵢ · sᵢ · fᵢ) / Σ(wᵢ)        sur les sources ayant répondu
-fᵢ    = 0,5 ^ (Δt_jours / demi_vie)
+Score     = 100 × Σ(wᵢ · sᵢ · fᵢ) / Σ(wᵢ)    sur les sources ayant répondu
+fᵢ        = 0,5 ^ (Δt_jours / demi_vie)
+
+Confiance = couverture × concordance × ampleur × temporel
+temporel  = plancher + (1 − plancher) × part_du_poids_datée
 ```
+
+**Le facteur temporel** répond à une question que le moteur passait sous
+silence : que vaut une source qui ne date pas son observation ?
+
+Elle était traitée comme parfaitement fraîche. C'était juste pour un feed
+local — il ne contient que des entrées vivantes — et appliqué à tort à
+tout le reste. La plupart des sources datent désormais leur réponse ; deux
+déclarent une fraîcheur **exacte** et seulement celles-là
+(`config.FRESHNESS_EXACT_SOURCES`) : une requête DNSBL en direct *est*
+l'état courant, et la documentation d'une famille de malware ne se périme
+pas.
+
+Pour le résidu réellement inconnu, l'incertitude porte sur la **confiance**,
+jamais sur le score. Ne pas connaître la date d'une observation ne la rend
+pas fausse : pénaliser le verdict d'un bac à sable pour cette raison serait
+une faute d'analyse — c'est du comportement observé, le signal le plus
+probant dont on dispose. Le plancher
+(`config.TEMPORAL_COVERAGE_FLOOR`, 0,60) borne la baisse : un faisceau
+entièrement non daté conserve 60 % de sa confiance.
+
+Le rapport PDF et le tableau de bord nomment les sources concernées, et
+`correlator.explain()` publie le facteur pour que le produit reste
+refaisable à la main (REQ-S-08).
 
 Demi-vies : **IP 3 j** · **domaine 7 j** · **empreinte 90 j**.
 

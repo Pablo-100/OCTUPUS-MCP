@@ -111,6 +111,7 @@ class AnyRunConnector(ScraperConnector):
 
         return self.ok(
             score=score,
+            observed_at=self._date_de_page(texte),
             data={
                 "verdict": libelle,
                 "malware_family": famille,

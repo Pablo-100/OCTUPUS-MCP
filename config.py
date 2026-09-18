@@ -167,6 +167,40 @@ GREYNOISE_BENIGN_ADJUSTMENT = -15
 # Leur silence ne pese donc qu'une fraction de leur poids au denominateur.
 # Sans ce correctif, trois listes curees muettes suffiraient a diluer le
 # verdict d'une quatrieme qui, elle, a identifie la menace.
+# --- Sources dont la fraicheur est EXACTE, non supposee ---
+#
+# Le moteur traite une reponse non datee comme actuelle. Pour la plupart
+# des sources c'est une hypothese ; pour celles-ci c'est un fait, et il
+# merite d'etre declare plutot que subi :
+#
+#   dnsbl     une requete DNS en direct : la reponse EST l'etat courant
+#             de la liste, il n'y a pas d'observation anterieure a dater.
+#   malpedia  documentation d'une famille de malware. Elle ne se perime
+#             pas : la description d'Emotet d'il y a six mois vaut celle
+#             d'aujourd'hui.
+#
+# Toute autre source non datee releve de l'inconnu, traite par
+# TEMPORAL_COVERAGE_FLOOR ci-dessous.
+FRESHNESS_EXACT_SOURCES = {"dnsbl", "malpedia"}
+
+# --- Couverture temporelle : plancher du facteur de confiance ---
+#
+# Quand une partie du faisceau ne date pas ses observations, le verdict
+# reste ce qu'il est — l'incertitude porte sur la DATE, pas sur la
+# malveillance. La confondre avec une presomption de benignite serait une
+# faute : un verdict de bac a sable non date resterait un comportement
+# observe.
+#
+# Elle porte donc sur la CONFIANCE, le chiffre qui dit justement a quel
+# point un verdict est solide :
+#
+#     facteur = PLANCHER + (1 - PLANCHER) x part_du_poids_datee
+#
+# Un faisceau entierement date vaut 1,0 ; entierement non date, 0,60.
+# Le plancher n'est pas zero : ne pas connaitre la date d'une observation
+# ne la rend pas fausse.
+TEMPORAL_COVERAGE_FLOOR = 0.60
+
 NARROW_COVERAGE_SOURCES = {
     "feodo", "spamhaus", "urlhaus", "malwarebazaar", "threatfox",
     "cybercrimetracker", "phishtank", "cisa_kev", "malpedia",

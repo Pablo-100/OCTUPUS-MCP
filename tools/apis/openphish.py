@@ -27,6 +27,7 @@ import config
 
 import logging
 import time
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 from config import IOCType, SourceLevel
@@ -123,6 +124,10 @@ class OpenPhishConnector(Connector):
             return self.down(erreur)
 
         age_min = int((time.time() - _FLUX.charge_a) // 60)
+        # Le flux etait deja date en interne, sans que cette date remonte
+        # au moteur de score : une correspondance dans un flux vieux de
+        # cinquante minutes etait traitee comme observee a l'instant.
+        vu_le = datetime.fromtimestamp(_FLUX.charge_a, tz=timezone.utc)
         commun = {
             "feed_urls": len(_FLUX.urls),
             "feed_hosts": len(_FLUX.hotes),
@@ -132,6 +137,7 @@ class OpenPhishConnector(Connector):
         if ioc.type == IOCType.URL:
             if ioc.value.rstrip("/") in _FLUX.urls:
                 return self.ok(
+                    observed_at=vu_le,
                     score=0.9,
                     data=dict(commun, listing="url"),
                     mitre=["T1566.002"],   # Phishing : Spearphishing Link
@@ -144,6 +150,7 @@ class OpenPhishConnector(Connector):
             hote = (urlparse(ioc.value).hostname or "").lower()
             if hote and hote in _FLUX.hotes:
                 return self.ok(
+                    observed_at=vu_le,
                     score=0.5,
                     data=dict(commun, listing="host"),
                     mitre=["T1566.002"],
@@ -152,6 +159,7 @@ class OpenPhishConnector(Connector):
                 )
         elif ioc.value.lower() in _FLUX.hotes:
             return self.ok(
+                observed_at=vu_le,
                 score=0.75,
                 data=dict(commun, listing="host"),
                 mitre=["T1566.002"],
@@ -160,6 +168,7 @@ class OpenPhishConnector(Connector):
             )
 
         return self.clean(
+            observed_at=vu_le,
             data=commun,
             evidence=[f"OpenPhish : absent du flux ({len(_FLUX.urls)} URLs, "
                       f"rafraichi il y a {age_min} min)."],
