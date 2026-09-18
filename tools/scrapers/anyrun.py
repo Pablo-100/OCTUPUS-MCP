@@ -25,6 +25,8 @@ Aucune technique n'est deduite par ce module.
 """
 from __future__ import annotations
 
+import config
+
 import re
 
 from config import IOCType
@@ -60,6 +62,9 @@ class AnyRunConnector(ScraperConnector):
     name = "anyrun"
     domain = "any.run"
     supports = {IOCType.HASH_MD5, IOCType.HASH_SHA1, IOCType.HASH_SHA256}
+    weight = 8
+    cost = 0
+    rate_limit = config.RateLimit(min_interval_s=3.0)
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         chemin = f"/report/{ioc.value}"

@@ -41,6 +41,9 @@ class OTXConnector(Connector):
     level = SourceLevel.KEYED_API
     supports = set(_PATH)
     requires_key = True
+    weight = 15
+    cost = 0
+    rate_limit = config.RateLimit(min_interval_s=0.1)
 
     def __init__(self) -> None:
         self.api_key = config.API_KEYS.otx

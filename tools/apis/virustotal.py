@@ -36,6 +36,11 @@ class VirusTotalConnector(Connector):
         IOCType.HASH_MD5, IOCType.HASH_SHA1, IOCType.HASH_SHA256,
     }
     requires_key = True
+    # Poids le plus fort du projet : un consensus de plusieurs
+    # dizaines de moteurs, pas l'avis d'un seul editeur.
+    weight = 25
+    cost = 1        # une unite de quota par interrogation
+    rate_limit = config.RateLimit(per_minute=4, per_day=500, min_interval_s=15.0)
 
     def __init__(self) -> None:
         self.api_key = config.API_KEYS.virustotal

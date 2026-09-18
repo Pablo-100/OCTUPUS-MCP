@@ -114,6 +114,22 @@ SOURCE_WEIGHTS = {
     "malpedia": 7,
     "shodan": 5,
     "shodan_internetdb": 5,
+    # --- GreyNoise : poids EXPLICITE, et non le defaut ---
+    #
+    # Ce 5 etait jusqu'ici subi, pas decide : GreyNoise ne figurait pas
+    # dans cette table et retombait en silence sur DEFAULT_SOURCE_WEIGHT.
+    # Un poids que personne n'a choisi viole REQ-S-08, qui exige que le
+    # jury puisse refaire le calcul a la main — encore faut-il que chaque
+    # terme ait une origine.
+    #
+    # Le poids est faible a dessein : GreyNoise ne sert pas a accuser
+    # mais a DISCULPER. Un scanner de masse benin est une explication,
+    # pas une charge. Sa vraie contribution passe par
+    # GREYNOISE_BENIGN_ADJUSTMENT (-15 points), un ajustement ADDITIF
+    # applique APRES agregation — voir tools/correlator.py. Ce n'est
+    # volontairement pas un poids negatif, qui aurait destabilise le
+    # denominateur de la moyenne ponderee.
+    "greynoise": 5,
     "nvd": 5,
 }
 DEFAULT_SOURCE_WEIGHT = 5

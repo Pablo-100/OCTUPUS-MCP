@@ -31,6 +31,8 @@ class PhishTankConnector(Connector):
     name = "phishtank"
     level = SourceLevel.FREE_API
     supports = {IOCType.URL}
+    weight = 10
+    cost = 0
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         payload = {

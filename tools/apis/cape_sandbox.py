@@ -22,6 +22,8 @@ consequence, et un echec de sa part est une donnee, pas une erreur.
 """
 from __future__ import annotations
 
+import config
+
 from config import IOCType, SourceLevel
 from core.http_client import client
 from core.models import IOC, SourceResult
@@ -46,6 +48,9 @@ class CAPESandboxConnector(Connector):
     name = "cape_sandbox"
     level = SourceLevel.FREE_API
     supports = set(_CHAMP)
+    weight = 8
+    cost = 0
+    rate_limit = config.RateLimit(per_minute=10, min_interval_s=3.0)
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         champ = _CHAMP[ioc.type]

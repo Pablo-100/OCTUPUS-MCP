@@ -5,6 +5,8 @@ detections / moteurs testes, amplifie puis borne a 1,0.
 """
 from __future__ import annotations
 
+import config
+
 from config import IOCType
 from core.models import IOC, SourceResult
 from core.sanitizer import sanitize_text
@@ -29,6 +31,9 @@ class URLVoidConnector(ScraperConnector):
     name = "urlvoid"
     domain = "www.urlvoid.com"
     supports = {IOCType.DOMAIN}
+    weight = 7
+    cost = 0
+    rate_limit = config.RateLimit(min_interval_s=3.0)
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         path = f"/scan/{ioc.value}/"

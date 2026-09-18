@@ -43,6 +43,9 @@ class AbuseIPDBConnector(Connector):
     level = SourceLevel.QUOTA_API
     supports = {IOCType.IP}
     requires_key = True
+    weight = 20
+    cost = 1        # une unite de quota par interrogation
+    rate_limit = config.RateLimit(per_day=1000, min_interval_s=0.2)
 
     def __init__(self) -> None:
         self.api_key = config.API_KEYS.abuseipdb

@@ -20,6 +20,8 @@ class URLhausConnector(Connector):
         IOCType.URL, IOCType.DOMAIN, IOCType.IP,
         IOCType.HASH_MD5, IOCType.HASH_SHA256,
     }
+    weight = 20
+    cost = 0
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         headers = {}

@@ -19,6 +19,8 @@ signalee, pas une panne.
 """
 from __future__ import annotations
 
+import config
+
 from config import IOCType, SourceLevel
 from core.http_client import client
 from core.models import IOC, SourceResult
@@ -35,6 +37,9 @@ class MalshareConnector(Connector):
     level = SourceLevel.FREE_API
     supports = {IOCType.HASH_MD5, IOCType.HASH_SHA1, IOCType.HASH_SHA256}
     requires_key = True
+    weight = 7
+    cost = 0
+    rate_limit = config.RateLimit(per_day=2000, min_interval_s=1.0)
 
     def __init__(self) -> None:
         self.api_key = getattr(API_KEYS, "malshare", None)

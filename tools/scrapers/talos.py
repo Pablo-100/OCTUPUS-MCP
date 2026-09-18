@@ -7,6 +7,8 @@ la page si sa forme change (regle n.6).
 """
 from __future__ import annotations
 
+import config
+
 from config import IOCType
 from core.http_client import client
 from core.models import IOC, SourceResult
@@ -39,6 +41,9 @@ class TalosConnector(ScraperConnector):
     name = "talos"
     domain = "talosintelligence.com"
     supports = {IOCType.IP, IOCType.DOMAIN}
+    weight = 8
+    cost = 0
+    rate_limit = config.RateLimit(min_interval_s=3.0)
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         if not await self._allowed("/sb_api/"):

@@ -6,6 +6,8 @@ reputation degradee mais d'une infrastructure offensive identifiee.
 """
 from __future__ import annotations
 
+import config
+
 from config import IOCType
 from core.models import IOC, SourceResult
 from core.sanitizer import sanitize_text
@@ -20,6 +22,9 @@ class CyberCrimeTrackerConnector(ScraperConnector):
     name = "cybercrimetracker"
     domain = "cybercrime-tracker.net"
     supports = {IOCType.IP, IOCType.DOMAIN, IOCType.URL}
+    weight = 7
+    cost = 0
+    rate_limit = config.RateLimit(min_interval_s=2.5)
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         needle = ioc.value

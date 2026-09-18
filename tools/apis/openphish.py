@@ -23,6 +23,8 @@ de reduire le poids de ce silence au denominateur du score.
 """
 from __future__ import annotations
 
+import config
+
 import logging
 import time
 from urllib.parse import urlparse
@@ -111,6 +113,9 @@ class OpenPhishConnector(Connector):
     name = "openphish"
     level = SourceLevel.FREE_API
     supports = {IOCType.URL, IOCType.DOMAIN}
+    weight = 10
+    cost = 0
+    rate_limit = config.RateLimit(min_interval_s=5.0)
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         erreur = await _FLUX.assurer(self.name, self.level, gate)

@@ -13,6 +13,8 @@ deduction du modele de langage.
 """
 from __future__ import annotations
 
+import config
+
 import re
 
 from config import IOCType, SourceLevel
@@ -39,6 +41,9 @@ class MalpediaConnector(ScraperConnector):
     name = "malpedia"
     domain = "malpedia.caad.fkie.fraunhofer.de"
     supports = {IOCType.HASH_MD5, IOCType.HASH_SHA1, IOCType.HASH_SHA256}
+    weight = 7
+    cost = 0
+    rate_limit = config.RateLimit(min_interval_s=2.5)
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         # Sans famille connue, ce connecteur n'a rien a dire : il le dit,

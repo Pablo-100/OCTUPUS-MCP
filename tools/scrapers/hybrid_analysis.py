@@ -11,6 +11,8 @@ threat) et, surtout, des techniques MITRE observees lors de la detonation
 """
 from __future__ import annotations
 
+import config
+
 import os
 import re
 
@@ -38,6 +40,9 @@ class HybridAnalysisConnector(ScraperConnector):
     name = "hybrid_analysis"
     domain = "www.hybrid-analysis.com"
     supports = {IOCType.HASH_MD5, IOCType.HASH_SHA1, IOCType.HASH_SHA256}
+    weight = 8
+    cost = 0
+    rate_limit = config.RateLimit(min_interval_s=3.0)
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         # L'API officielle accepte une cle gratuite. Si elle est presente,

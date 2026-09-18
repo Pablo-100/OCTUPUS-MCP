@@ -122,6 +122,11 @@ class DNSBLConnector(Connector):
     name = "dnsbl"
     level = SourceLevel.FREE_API
     supports = {IOCType.IP}
+    # Agrege sept listes noires interrogees par DNS : plus qu'une
+    # source unique, moins qu'un moteur multi-editeurs.
+    weight = 12
+    cost = 0
+    rate_limit = config.RateLimit(min_interval_s=0.3)
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         try:

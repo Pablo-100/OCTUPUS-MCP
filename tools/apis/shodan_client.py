@@ -78,6 +78,8 @@ class InternetDBConnector(Connector):
     name = "shodan_internetdb"
     level = SourceLevel.FREE_API
     supports = {IOCType.IP}
+    weight = 5
+    cost = 0
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         res = await client.get(
@@ -121,6 +123,9 @@ class ShodanConnector(Connector):
     level = SourceLevel.QUOTA_API
     supports = {IOCType.IP}
     requires_key = True
+    weight = 5
+    cost = 1        # une unite de quota par interrogation
+    rate_limit = config.RateLimit(per_minute=60, min_interval_s=1.0)
 
     def __init__(self) -> None:
         self.api_key = config.API_KEYS.shodan

@@ -108,11 +108,15 @@ def test_regle_7_poids_inferieur_aux_apis_officielles(Classe):
     Une page lue vaut moins qu'un verdict d'API : la lecture peut se
     tromper, l'API engage son editeur.
     """
-    poids = config.SOURCE_WEIGHTS.get(Classe.name, config.DEFAULT_SOURCE_WEIGHT)
-    poids_vt = config.SOURCE_WEIGHTS["virustotal"]
-    poids_abuse = config.SOURCE_WEIGHTS["abuseipdb"]
-    assert poids < poids_vt, f"{Classe.name} pese autant que VirusTotal"
-    assert poids < poids_abuse, f"{Classe.name} pese autant qu'AbuseIPDB"
+    from tools.apis.virustotal import VirusTotalConnector
+    from tools.apis.abuseipdb import AbuseIPDBConnector
+
+    # Le poids est desormais declare par le connecteur : c'est la
+    # declaration qu'on verifie, plus une table tenue a part.
+    assert Classe.weight < VirusTotalConnector.weight, \
+        f"{Classe.name} pese autant que VirusTotal"
+    assert Classe.weight < AbuseIPDBConnector.weight, \
+        f"{Classe.name} pese autant qu'AbuseIPDB"
 
 
 @pytest.mark.parametrize("Classe", TOUS)
@@ -124,7 +128,7 @@ def test_scraper_est_bien_de_niveau_2(Classe):
 @pytest.mark.parametrize("Classe", TOUS)
 def test_regle_3_delai_minimal_declare(Classe):
     """Regle 3 : 2 a 3 s au minimum entre deux requetes sur un domaine."""
-    limite = config.RATE_LIMITS.get(Classe.name)
+    limite = getattr(Classe, "rate_limit", None)
     assert limite is not None, f"{Classe.name} n'a aucun debit declare"
     assert limite.min_interval_s >= 2.0, (
         f"{Classe.name} : {limite.min_interval_s}s, en dessous du minimum")
@@ -414,3 +418,133 @@ def test_otx_garde_tout_quand_le_lot_est_raisonnable(monkeypatch, sans_cache):
         IOC(value="e" * 64, type=IOCType.HASH_SHA256)))
     assert set(resultat.mitre) == {"T1071.001", "T1059", "T1566.001"}
     assert "ecartee" not in " ".join(resultat.evidence)
+
+
+# =====================================================================
+# Registre declaratif — le connecteur porte sa fiche
+# =====================================================================
+# Avant, poids et debit vivaient dans config.py, a des centaines de
+# lignes du code qui interroge la source. Ajouter une source demandait
+# d'editer deux fichiers, et rien ne signalait l'oubli : une source sans
+# poids retombait en silence sur le defaut. C'est ce qui etait arrive a
+# GreyNoise, qui pesait 5 sans que personne l'ait decide.
+#
+# Le connecteur declare desormais sa fiche. config.py garde les tables de
+# resolution — de simples dictionnaires, sans dependance, donc sans
+# risque de cycle a l'import. Les tests ci-dessous interdisent toute
+# divergence entre les deux : la declaration reste lisible, la table
+# reste sure, et l'oubli devient impossible.
+def _tous_les_connecteurs():
+    """Connecteurs declares, y compris ceux qui sont desactives."""
+    import logging
+    logging.disable(logging.CRITICAL)
+    classes = []
+    for _, chemin, nom in SCRAPERS:
+        classes.append(_classe(chemin, nom))
+    for chemin, nom in [
+        ("tools.apis.virustotal", "VirusTotalConnector"),
+        ("tools.apis.abuseipdb", "AbuseIPDBConnector"),
+        ("tools.apis.shodan_client", "ShodanConnector"),
+        ("tools.apis.shodan_client", "InternetDBConnector"),
+        ("tools.apis.otx", "OTXConnector"),
+        ("tools.apis.greynoise", "GreyNoiseConnector"),
+        ("tools.apis.threatfox", "ThreatFoxConnector"),
+        ("tools.apis.urlhaus", "URLhausConnector"),
+        ("tools.apis.malwarebazaar", "MalwareBazaarConnector"),
+        ("tools.apis.phishtank", "PhishTankConnector"),
+        ("tools.apis.dnsbl", "DNSBLConnector"),
+        ("tools.apis.openphish", "OpenPhishConnector"),
+        ("tools.apis.malshare", "MalshareConnector"),
+        ("tools.apis.cape_sandbox", "CAPESandboxConnector"),
+        ("tools.feeds", "FeodoFeedConnector"),
+        ("tools.feeds", "SpamhausFeedConnector"),
+        ("tools.feeds", "URLhausFeedConnector"),
+        ("tools.feeds", "MalwareBazaarFeedConnector"),
+    ]:
+        classes.append(_classe(chemin, nom))
+    return classes
+
+
+def test_chaque_connecteur_declare_sa_fiche():
+    """Aucune source ne doit retomber en silence sur le defaut."""
+    sans_poids = [c.name for c in _tous_les_connecteurs()
+                  if "weight" not in c.__dict__]
+    assert not sans_poids, f"sources sans poids declare : {sans_poids}"
+
+    sans_cout = [c.name for c in _tous_les_connecteurs()
+                 if "cost" not in c.__dict__]
+    assert not sans_cout, f"sources sans cout declare : {sans_cout}"
+
+
+def test_declaration_et_table_ne_divergent_jamais():
+    """La declaration est lue par l'humain, la table par le moteur.
+
+    Les laisser diverger produirait un fichier qui dit une chose et un
+    calcul qui en fait une autre — le pire des deux mondes.
+    """
+    divergences = []
+    for c in _tous_les_connecteurs():
+        attendu = config.SOURCE_WEIGHTS.get(c.name, config.DEFAULT_SOURCE_WEIGHT)
+        if c.weight != attendu:
+            divergences.append(f"{c.name} : declare {c.weight}, table {attendu}")
+    assert not divergences, "declaration et table divergent : " + " ; ".join(divergences)
+
+
+def test_debit_declare_et_table_ne_divergent_jamais():
+    divergences = []
+    for c in _tous_les_connecteurs():
+        declare = getattr(c, "rate_limit", None)
+        if declare is None:
+            continue
+        table = config.RATE_LIMITS.get(c.name)
+        assert table is not None, f"{c.name} declare un debit absent de la table"
+        if (declare.min_interval_s, declare.per_minute, declare.per_day) != \
+           (table.min_interval_s, table.per_minute, table.per_day):
+            divergences.append(c.name)
+    assert not divergences, f"debits divergents : {divergences}"
+
+
+def test_greynoise_declare_son_poids_explicitement():
+    """REQ-S-08 : ce 5 avait ete subi, pas decide.
+
+    GreyNoise ne sert pas a accuser mais a DISCULPER : sa contribution
+    reelle passe par l'ajustement additif de -15 points applique apres
+    agregation, et non par son poids.
+    """
+    from tools.apis.greynoise import GreyNoiseConnector
+
+    assert "weight" in GreyNoiseConnector.__dict__, \
+        "le poids de GreyNoise ne doit pas etre implicite"
+    assert "greynoise" in config.SOURCE_WEIGHTS, \
+        "GreyNoise doit figurer explicitement dans la table"
+
+    source = Path(inspect.getfile(GreyNoiseConnector)).read_text(encoding="utf-8")
+    avant = source.split("weight =")[0][-1400:]
+    assert "GREYNOISE_BENIGN_ADJUSTMENT" in avant, \
+        "le poids doit renvoyer a l'ajustement qui porte le vrai effet"
+    assert "correlator" in avant, "le commentaire doit renvoyer au calcul"
+
+
+def test_seules_les_apis_a_quota_declarent_un_cout():
+    """Un feed local ou un scraping depense du temps, pas du credit."""
+    from config import SourceLevel
+
+    for c in _tous_les_connecteurs():
+        if c.level == SourceLevel.QUOTA_API:
+            assert c.cost >= 1, f"{c.name} consomme un quota sans le declarer"
+        else:
+            assert c.cost == 0, \
+                f"{c.name} declare un cout sans consommer de credit"
+
+
+def test_un_connecteur_desactive_declare_quand_meme_sa_fiche():
+    """Une fiche est une declaration : elle ne depend pas de l'activation.
+
+    Les trois scrapers desactives (403 anti-robot) doivent rester
+    corrects le jour ou on les reactive.
+    """
+    from tools.scrapers.talos import TalosConnector
+
+    assert TalosConnector.enabled is False
+    assert TalosConnector.weight == config.SOURCE_WEIGHTS["talos"]
+    assert TalosConnector.rate_limit.min_interval_s >= 2.0

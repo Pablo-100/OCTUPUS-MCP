@@ -20,6 +20,8 @@ pas.
 """
 from __future__ import annotations
 
+import config
+
 import re
 
 from config import IOCType
@@ -47,6 +49,9 @@ class JoeSandboxConnector(ScraperConnector):
     name = "joesandbox"
     domain = "www.joesandbox.com"
     supports = {IOCType.HASH_MD5, IOCType.HASH_SHA1, IOCType.HASH_SHA256}
+    weight = 8
+    cost = 0
+    rate_limit = config.RateLimit(min_interval_s=3.0)
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         html, erreur = await self._get_html(

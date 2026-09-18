@@ -30,6 +30,18 @@ class GreyNoiseConnector(Connector):
     level = SourceLevel.KEYED_API
     supports = {IOCType.IP}
     requires_key = True
+    # Poids EXPLICITE, et non le defaut : laisser ce 5 implicite
+    # violait REQ-S-08 — personne ne l'avait decide.
+    #
+    # GreyNoise ne sert pas a accuser mais a DISCULPER : un scanner
+    # de masse benin est une explication, pas une charge. Sa vraie
+    # contribution passe par config.GREYNOISE_BENIGN_ADJUSTMENT
+    # (-15 points), un ajustement ADDITIF applique APRES agregation
+    # — voir tools/correlator.py. Ce n'est volontairement pas un
+    # poids negatif, qui aurait destabilise le denominateur.
+    weight = 5
+    cost = 0
+    rate_limit = config.RateLimit(min_interval_s=0.2)
 
     def __init__(self) -> None:
         self.api_key = config.API_KEYS.greynoise

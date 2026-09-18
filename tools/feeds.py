@@ -208,6 +208,8 @@ class FeodoFeedConnector(Connector):
     name = "feodo"
     level = SourceLevel.LOCAL_FEED
     supports = {IOCType.IP}
+    weight = 20
+    cost = 0
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         index = FEODO.get()
@@ -255,6 +257,8 @@ class SpamhausFeedConnector(Connector):
     name = "spamhaus"
     level = SourceLevel.LOCAL_FEED
     supports = {IOCType.IP}
+    weight = 20
+    cost = 0
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         nets = SPAMHAUS.get()
@@ -285,6 +289,8 @@ class URLhausFeedConnector(Connector):
     name = "urlhaus"
     level = SourceLevel.LOCAL_FEED
     supports = {IOCType.URL}
+    weight = 20
+    cost = 0
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         index = URLHAUS_CSV.get()
@@ -318,6 +324,8 @@ class MalwareBazaarFeedConnector(Connector):
     name = "malwarebazaar"
     level = SourceLevel.LOCAL_FEED
     supports = {IOCType.HASH_MD5, IOCType.HASH_SHA1, IOCType.HASH_SHA256}
+    weight = 20
+    cost = 0
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         index = BAZAAR_CSV.get()

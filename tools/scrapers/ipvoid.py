@@ -9,6 +9,8 @@ sur quarante constituent un signal serieux.
 """
 from __future__ import annotations
 
+import config
+
 from config import IOCType
 from core.models import IOC, SourceResult
 from core.sanitizer import sanitize_text
@@ -39,6 +41,9 @@ class IPVoidConnector(ScraperConnector):
     name = "ipvoid"
     domain = "www.ipvoid.com"
     supports = {IOCType.IP}
+    weight = 8
+    cost = 0
+    rate_limit = config.RateLimit(min_interval_s=3.0)
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         html, err = await self._get_html(

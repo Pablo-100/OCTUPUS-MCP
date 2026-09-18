@@ -11,6 +11,8 @@ poids est faible (7) et son indisponibilite ne bloque rien.
 """
 from __future__ import annotations
 
+import config
+
 import re
 
 from config import IOCType
@@ -38,6 +40,9 @@ class MXToolboxConnector(ScraperConnector):
     name = "mxtoolbox"
     domain = "mxtoolbox.com"
     supports = {IOCType.IP, IOCType.DOMAIN}
+    weight = 7
+    cost = 0
+    rate_limit = config.RateLimit(min_interval_s=3.0)
 
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
         if not await self._allowed("/api/v1/Lookup"):
