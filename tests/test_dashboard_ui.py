@@ -180,3 +180,68 @@ def test_libelles_de_filtre_traduits():
     for cle in ("bu.filter", "bu.allBands", "bu.shownAll", "bu.shownSome"):
         assert en.count(f'"{cle}":') == 1, f"{cle} : EN manquante ou dupliquee"
         assert fr.count(f'"{cle}":') == 1, f"{cle} : FR manquante ou dupliquee"
+
+
+# =====================================================================
+# Fraicheur des preuves
+# =====================================================================
+# La frise first seen / last seen visee au depart n'avait pas de donnees :
+# 2 sources sur 12 portent une date, aucune ne renvoie first_seen ni
+# last_seen. L'avoir construite aurait produit un widget qui fait semblant.
+# Ce que les donnees portent vraiment, c'est la decroissance du poids.
+def test_vue_fraicheur_existe_et_est_exportee(detail):
+    assert "function fraicheur(" in detail
+    assert re.search(r"global\.OctupusDetail\s*=\s*\{[^}]*\bfraicheur\b", detail, re.S)
+
+
+def test_demi_vie_expliquee_pas_seulement_affichee():
+    """« 90 » ne veut rien dire seul. L'ecart 3 jours / 90 jours entre une
+    IP et une empreinte est considerable et etait enterre dans l'audit."""
+    src = (STATIQUE / "i18n.js").read_text(encoding="utf-8")
+    assert '"fr.halfLife"' in src
+    bloc = src.split('"fr.halfLife":')[1].split("\n")[0]
+    assert "{n}" in bloc and "{k}" in bloc, \
+        "la demi-vie doit etre dite avec le type d'indicateur concerne"
+    assert "half" in bloc.lower() or "moiti" in bloc.lower(), \
+        "le sens de la demi-vie doit etre explicite, pas suppose connu"
+
+
+def test_sources_sans_date_signalees_comme_hypothese(detail):
+    """Une source non datee est traitee comme parfaitement fraiche.
+
+    C'est une hypothese du moteur de score, pas une observation, et elle
+    etait totalement invisible. La masquer serait presenter une
+    supposition comme un fait.
+    """
+    assert "fr.undated" in detail
+    src = (STATIQUE / "i18n.js").read_text(encoding="utf-8")
+    bloc = src.split('"fr.undated":')[1].split('\n"')[0].lower()
+    assert "hypoth" in bloc or "assumption" in bloc, \
+        "le caractere suppose de la fraicheur doit etre dit"
+
+
+def test_fraicheur_ne_recalcule_rien(detail):
+    """La fraicheur et les poids viennent du moteur : on convertit un
+    facteur en barre, on ne refait pas le calcul."""
+    bloc = detail.split("function fraicheur(")[1].split("function _jours")[0]
+    assert "c.freshness" in bloc, "la fraicheur doit etre lue, pas calculee"
+    for interdit in ("Math.pow", "Math.exp", "Math.log"):
+        assert interdit not in bloc, \
+            f"{interdit} dans la vue : la decroissance se calcule dans correlator.py"
+
+
+def test_fraicheur_placee_avant_l_audit(app_js):
+    """Elle explique une partie de ce que l'audit chiffre."""
+    i_fr = app_js.index("D.fraicheur(")
+    i_audit = app_js.index('T("b.audit")')
+    assert i_fr < i_audit
+
+
+def test_libelles_fraicheur_traduits():
+    src = (STATIQUE / "i18n.js").read_text(encoding="utf-8")
+    debut_fr = src.index("\n    fr: {")
+    en, fr = src[:debut_fr], src[debut_fr:]
+    for cle in ("fr.title", "fr.halfLife", "fr.ago", "fr.undated",
+                "fr.type.ip", "fr.type.sha256"):
+        assert en.count(f'"{cle}":') == 1, f"{cle} : EN manquante ou dupliquee"
+        assert fr.count(f'"{cle}":') == 1, f"{cle} : FR manquante ou dupliquee"

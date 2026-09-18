@@ -293,6 +293,86 @@
   }
 
   // ------------------------------------------------------------------
+  // Fraicheur des preuves : ce que l'age coute au score
+  // ------------------------------------------------------------------
+  // f = 0.5 ^ (age / demi-vie). L'audit affichait le resultat brut
+  // (« 0.971 ») sans son sens. Ici on montre l'age, la part de poids
+  // conservee, et ce que ca donne une fois applique.
+  //
+  // Rien n'est recalcule : la fraicheur et les poids viennent du moteur.
+  // On convertit un facteur en barre, c'est tout.
+  function fraicheur(d) {
+    const a = d.audit || {};
+    const contribs = a.contributions || [];
+    if (!contribs.length) return "";
+
+    const demiVie = a.half_life_days;
+    const dates = {};
+    (d.contributing_sources || []).forEach(s => {
+      if (s.observed_at) dates[s.source] = s.observed_at;
+    });
+
+    const maintenant = Date.now();
+    const datees = [], sansDate = [];
+    contribs.forEach(c => {
+      const iso = dates[c.source];
+      const eff = c.effective_weight != null ? c.effective_weight : c.weight;
+      const ligne = {
+        source: c.source, f: c.freshness, poids: c.weight,
+        retenu: eff * c.freshness,
+      };
+      if (iso) {
+        ligne.jours = Math.max(0, (maintenant - Date.parse(iso)) / 86400000);
+        datees.push(ligne);
+      } else {
+        sansDate.push(ligne);
+      }
+    });
+
+    datees.sort((x, y) => x.jours - y.jours);
+
+    let h = `<div class="bloc pleine fraicheur"><h3>${t("fr.title")}</h3>
+      <p class="rien">${t("fr.halfLife", {
+        n: demiVie,
+        k: t("fr.type." + ((d.verdict && d.verdict.type) || "unknown")) })}</p>`;
+
+    if (datees.length) {
+      h += `<div class="frise">`;
+      datees.forEach(l => {
+        const pct = Math.round(l.f * 100);
+        // Au-dela de la demi-vie, la source a perdu plus qu'elle ne
+        // garde : la barre vire, ce n'est plus un detail.
+        const teinte = l.f >= 0.75 ? "#00e5a0" : l.f >= 0.5 ? "#ffb800" : "#ff8c42";
+        h += `<div class="frise-ligne">
+          <span class="src-nom">${esc(l.source)}</span>
+          <span class="frise-age mono">${t("fr.ago", { n: _jours(l.jours) })}</span>
+          <span class="frise-barre"><i style="width:${pct}%;background:${teinte}"></i></span>
+          <span class="frise-f mono" style="color:${teinte}">${l.f.toFixed(3)}</span>
+          <span class="frise-poids mono">${l.poids} \u2192 ${l.retenu.toFixed(1)}</span>
+        </div>`;
+      });
+      h += `</div>`;
+    }
+
+    if (sansDate.length) {
+      // Point important : une source sans date est traitee comme
+      // parfaitement fraiche. C'est une hypothese du moteur, pas un
+      // fait observe, et elle doit etre lisible.
+      h += `<p class="rien avertit-fraicheur">${t("fr.undated", {
+        n: sansDate.length,
+        s: sansDate.map(l => l.source).join(", ") })}</p>`;
+    }
+    return h + "</div>";
+  }
+
+  /** Age en jours, arrondi utilement selon l'echelle. */
+  function _jours(n) {
+    if (n < 1) return (n * 24).toFixed(1) + " h";
+    if (n < 10) return n.toFixed(1) + " j";
+    return Math.round(n) + " j";
+  }
+
+  // ------------------------------------------------------------------
   // Audit complet du calcul
   // ------------------------------------------------------------------
   function audit(a, explication) {
@@ -331,6 +411,6 @@
 
   global.OctupusDetail = {
     esc, libelle, valeur, tableDonnees, repliable, jsonBrut,
-    source, technique, audit, contexte,
+    source, technique, audit, contexte, fraicheur,
   };
 })(window);

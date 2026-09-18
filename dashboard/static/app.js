@@ -341,6 +341,7 @@
 
     // ---- Audit complet -------------------------------------------------
     if (d.audit) {
+      html += D.fraicheur(d);
       html += `<div class="bloc pleine audit"><h3>${T("b.audit")}</h3>`;
       html += D.audit(d.audit, d.explanation);
       html += `<p class="audit-note">${esc(d.audit.computed_by || "")}</p></div>`;
