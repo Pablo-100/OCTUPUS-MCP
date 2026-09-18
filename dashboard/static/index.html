@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en" data-theme="deep">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OCTUPUS MCP — Threat Intelligence</title>
+<link rel="icon" type="image/png" href="/static/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="icon" href="/static/octupus.svg" type="image/svg+xml">
+<link rel="icon" href="/static/octupus-64.png" sizes="64x64" type="image/png">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+
+<canvas id="abysse" aria-hidden="true"></canvas>
+
+<div class="coque">
+
+  <!-- ============ RAIL ============ -->
+  <aside class="rail">
+    <div class="marque">
+      <img class="logo" src="/static/octupus.png" alt="OCTUPUS"
+           width="46" height="35" decoding="async">
+      <div class="titre">
+        <strong>OCTUPUS</strong>
+        <span>MCP</span>
+      </div>
+    </div>
+
+    <nav class="nav" aria-label="Sections">
+      <button class="onglet actif" data-vue="analyse" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M13 13 L18 18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        <span data-i18n="nav.analyse">Analyse</span>
+      </button>
+      <button class="onglet" data-vue="fichiers" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2.5h7l5 5v10H4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M11 2.5v5h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+        <span data-i18n="nav.files">Files</span>
+      </button>
+      <button class="onglet" data-vue="masse" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        <span data-i18n="nav.bulk">Bulk</span>
+      </button>
+      <button class="onglet" data-vue="session" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16V8M8 16V4M13 16v-5M18 16v-9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        <span data-i18n="nav.session">Session</span>
+      </button>
+      <button class="onglet" data-vue="diagnostic" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 11h3.5l2-6 3.5 12 2.5-8 1.5 2H18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span data-i18n="nav.diagnostic">Diagnostics</span>
+      </button>
+      <button class="onglet" data-vue="sources" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="10" r="2.6" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="15" cy="5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="15" cy="15" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M7.4 8.9 12.9 6M7.4 11.1 12.9 14" stroke="currentColor" stroke-width="1.6"/></svg>
+        <span data-i18n="nav.sources">Sources</span>
+      </button>
+    </nav>
+
+    <div class="rail-pied">
+      <div class="langues" role="group" aria-label="Language">
+        <button type="button" class="lang" data-lang="en">EN</button>
+        <button type="button" class="lang" data-lang="fr">FR</button>
+      </div>
+      <div class="pastille-etat" id="etat-reseau">
+        <span class="point"></span><span id="etat-texte">…</span>
+      </div>
+      <p class="mention" data-i18n="footer.local">127.0.0.1 — local only</p>
+    </div>
+  </aside>
+
+  <!-- ============ CONTENU ============ -->
+  <main class="scene">
+
+    <!-- ---- Analyse ---- -->
+    <section class="vue active" id="vue-analyse">
+      <header class="entete">
+        <div>
+          <p class="sur-titre" data-i18n="an.eyebrow">Investigation</p>
+          <h1 data-i18n="an.title">Analyse an indicator</h1>
+        </div>
+        <div class="stats-vives" id="stats-vives"></div>
+      </header>
+
+      <form class="console" id="form-analyse" autocomplete="off">
+        <div class="champ-principal">
+          <svg class="loupe" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M13 13 L18 18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <input id="saisie-ioc" name="ioc" type="text" spellcheck="false"
+                 data-i18n-ph="an.placeholder" data-i18n-aria="an.aria">
+          <span class="badge-type mono" id="type-detecte" hidden></span>
+        </div>
+
+        <div class="barre-options">
+          <div class="groupe-tlp" role="radiogroup" aria-label="TLP">
+            <span class="etiquette" data-i18n="tlp.label">TLP</span>
+            <button type="button" class="tlp actif" data-tlp="CLEAR">CLEAR</button>
+            <button type="button" class="tlp" data-tlp="GREEN">GREEN</button>
+            <button type="button" class="tlp" data-tlp="AMBER">AMBER</button>
+            <button type="button" class="tlp" data-tlp="RED">RED</button>
+          </div>
+          <button class="bouton-primaire" type="submit" id="btn-analyser">
+            <span data-i18n="an.submit">Run analysis</span>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h11M9 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+
+        <p class="note-tlp" id="note-tlp" data-i18n="tlp.clear"></p>
+      </form>
+
+      <div class="exemples" id="exemples">
+        <span data-i18n="an.try">Try:</span>
+        <button type="button" data-ex="8.8.8.8">8.8.8.8</button>
+        <button type="button" data-ex="google.com">google.com</button>
+        <button type="button" data-ex="50.16.16.211">50.16.16.211</button>
+      </div>
+
+      <div id="zone-resultat" class="zone-resultat"></div>
+    </section>
+
+    <!-- ---- Fichiers ---- -->
+    <section class="vue" id="vue-fichiers">
+      <header class="entete">
+        <div>
+          <p class="sur-titre" data-i18n="f.eyebrow">Local analysis</p>
+          <h1 data-i18n="f.title">Files and captures</h1>
+        </div>
+      </header>
+
+      <div class="bandeau-garantie">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5 16.5 5v5c0 3.5-2.8 6.5-6.5 7.5C6.3 16.5 3.5 13.5 3.5 10V5z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7 10l2 2 4-4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <p data-i18n="f.guarantee"></p>
+      </div>
+
+      <div class="grille-cartes">
+        <form class="carte-action zone-depot" id="form-fichier" data-cible="/api/file">
+          <h3 data-i18n="f.suspect">Suspicious file</h3>
+          <p data-i18n="f.suspectDesc"></p>
+        <div class="depot">
+          <svg class="depot-icone" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L8.5 7.5M12 4l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <label class="choisir">
+            <input type="file" class="fichier-natif" accept=".exe">
+            <span data-i18n="f.choose">Choose a file</span>
+          </label>
+          <p class="depot-note" data-i18n="f.drop">or drop it here</p>
+        </div>
+        <p class="ou"><span data-i18n="c.or">or</span></p>
+        <label class="champ-chemin">
+          <span data-i18n="f.pathLabel">Full path on this machine</span>
+          <input type="text" name="path" spellcheck="false" placeholder="/path/to/file.exe">
+        </label>
+        <button class="bouton-primaire" type="submit" data-i18n="f.analyseFile">Analyse file</button>
+      </form>
+
+        <form class="carte-action zone-depot" id="form-pcap" data-cible="/api/pcap">
+          <h3 data-i18n="f.pcap">Network capture</h3>
+          <p data-i18n="f.pcapDesc"></p>
+        <div class="depot">
+          <svg class="depot-icone" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L8.5 7.5M12 4l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <label class="choisir">
+            <input type="file" class="fichier-natif" accept=".pcap,.pcapng,.cap">
+            <span data-i18n="f.choose">Choose a file</span>
+          </label>
+          <p class="depot-note" data-i18n="f.drop">or drop it here</p>
+        </div>
+        <p class="ou"><span data-i18n="c.or">or</span></p>
+        <label class="champ-chemin">
+          <span data-i18n="f.pathLabel">Full path on this machine</span>
+          <input type="text" name="path" spellcheck="false" placeholder="/path/to/capture.pcap">
+        </label>
+        <button class="bouton-primaire" type="submit" data-i18n="f.analysePcap">Analyse capture</button>
+      </form>
+
+        <form class="carte-action zone-depot" id="form-static" data-cible="/api/static">
+          <h3 data-i18n="f.static">Static analysis</h3>
+          <p data-i18n-html="f.staticDesc"></p>
+        <div class="depot">
+          <svg class="depot-icone" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L8.5 7.5M12 4l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <label class="choisir">
+            <input type="file" class="fichier-natif">
+            <span data-i18n="f.choose">Choose a file</span>
+          </label>
+          <p class="depot-note" data-i18n="f.drop">or drop it here</p>
+        </div>
+        <p class="ou"><span data-i18n="c.or">or</span></p>
+        <label class="champ-chemin">
+          <span data-i18n="f.pathLabel">Full path on this machine</span>
+          <input type="text" name="path" spellcheck="false" placeholder="/path/to/binary.exe">
+        </label>
+        <button class="bouton-primaire" type="submit" data-i18n="f.analyseStatic">Analyse without executing</button>
+      </form>
+      </div>
+
+      <div id="zone-fichiers" class="zone-resultat"></div>
+    </section>
+
+    <!-- ---- En masse ---- -->
+    <section class="vue" id="vue-masse">
+      <header class="entete">
+        <div>
+          <p class="sur-titre" data-i18n="bu.eyebrow">Batch processing</p>
+          <h1 data-i18n="bu.title">Bulk analysis</h1>
+        </div>
+      </header>
+
+      <div class="entonnoir" id="entonnoir">
+        <p class="legende-entonnoir" data-i18n="bu.funnelNote"></p>
+        <div class="niveaux">
+          <div class="niveau" data-n="1"><span class="n">0</span><div><strong data-i18n="bu.t0">Local cache</strong><em data-i18n="bu.t0d"></em></div></div>
+          <div class="niveau" data-n="2"><span class="n">1</span><div><strong data-i18n="bu.t1">Local feeds</strong><em data-i18n="bu.t1d"></em></div></div>
+          <div class="niveau" data-n="3"><span class="n">2·3</span><div><strong data-i18n="bu.t2">Scraping · free APIs</strong><em data-i18n="bu.t2d"></em></div></div>
+          <div class="niveau cher" data-n="4"><span class="n">4·5</span><div><strong data-i18n="bu.t3">Rate-limited APIs</strong><em data-i18n="bu.t3d"></em></div></div>
+        </div>
+      </div>
+
+      <form class="carte-action large" id="form-liste">
+        <h3 data-i18n="bu.paste">Paste a list of indicators</h3>
+        <p data-i18n="bu.pasteDesc"></p>
+        <textarea id="liste-iocs" rows="7" spellcheck="false" data-i18n-ph="bu.pastePlaceholder"></textarea>
+        <div class="ligne-actions">
+          <p class="compte-liste">
+            <span class="compteur mono" id="compteur-liste">0</span>
+            <span data-i18n="bu.counted">indicators detected</span>
+          </p>
+          <button class="bouton-primaire" type="submit" data-i18n="bu.run">Analyse the list</button>
+        </div>
+      </form>
+
+      <form class="carte-action large zone-depot" id="form-bulk" data-cible="/api/bulk">
+        <h3 data-i18n="bu.csv">Or load a CSV file</h3>
+        <p data-i18n-html="bu.csvDesc"></p>
+        <div class="depot">
+          <svg class="depot-icone" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L8.5 7.5M12 4l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <label class="choisir">
+            <input type="file" class="fichier-natif" accept=".csv,.txt">
+            <span data-i18n="f.choose">Choose a file</span>
+          </label>
+          <p class="depot-note" data-i18n="f.drop">or drop it here</p>
+        </div>
+        <p class="ou"><span data-i18n="c.or">or</span></p>
+        <label class="champ-chemin">
+          <span data-i18n="f.pathLabel">Full path on this machine</span>
+          <input type="text" name="path" spellcheck="false" placeholder="/path/to/iocs.csv">
+        </label>
+        <label class="case"><input type="checkbox" name="export_csv"> <span data-i18n="bu.exportCsv">Also export the summary as CSV</span></label>
+        <button class="bouton-primaire" type="submit" data-i18n="bu.process">Process batch</button>
+      </form>
+
+      <div id="zone-masse" class="zone-resultat"></div>
+    </section>
+
+    <!-- ---- Session ---- -->
+    <section class="vue" id="vue-session">
+      <header class="entete">
+        <div>
+          <p class="sur-titre" data-i18n="se.eyebrow">Journal</p>
+          <h1 data-i18n="se.title">Investigation session</h1>
+        </div>
+        <div class="actions-entete">
+          <div class="groupe-export">
+            <span class="etiquette" data-i18n="se.export">Export</span>
+            <button class="bouton-fantome" type="button" data-export="json">JSON</button>
+            <button class="bouton-fantome" type="button" data-export="csv">CSV</button>
+            <button class="bouton-fantome" type="button" data-export="stix">STIX 2.1</button>
+          </div>
+          <button class="bouton-secondaire" type="button" id="btn-rapport" data-i18n="se.report">Generate PDF report</button>
+          <button class="bouton-fantome" type="button" id="btn-vider" data-i18n="se.clear">Clear</button>
+        </div>
+      </header>
+
+      <div class="repartition" id="repartition"></div>
+      <div id="zone-session"></div>
+    </section>
+
+    <!-- ---- Diagnostic ---- -->
+    <section class="vue" id="vue-diagnostic">
+      <header class="entete">
+        <div>
+          <p class="sur-titre" data-i18n="di.eyebrow">Self-test</p>
+          <h1 data-i18n="di.title">Is everything working?</h1>
+        </div>
+        <button class="bouton-primaire" type="button" id="btn-diag">
+          <span data-i18n="di.run">Run checks</span>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h11M9 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </header>
+      <p class="legende-diag" data-i18n="di.note"></p>
+      <div id="zone-diag"></div>
+    </section>
+
+    <!-- ---- Sources ---- -->
+    <section class="vue" id="vue-sources">
+      <header class="entete">
+        <div>
+          <p class="sur-titre" data-i18n="so.eyebrow">Configuration</p>
+          <h1 data-i18n="so.title">Sources and system state</h1>
+        </div>
+        <button class="bouton-fantome" type="button" id="btn-rafraichir" data-i18n="so.refresh">Refresh</button>
+      </header>
+      <div id="zone-sources"></div>
+    </section>
+
+  </main>
+</div>
+
+<div class="sr" role="status" aria-live="polite" id="annonce"></div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="/static/i18n.js"></script>
+<script src="/static/pro.js"></script>
+<script src="/static/detail.js"></script>
+<script src="/static/fichiers.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

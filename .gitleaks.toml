@@ -1,0 +1,24 @@
+title = "mcp-threat-intel — detection de secrets"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "ti-generic-api-key"
+description = "Cle API de source de Threat Intelligence en clair"
+regex = '''(?i)(virustotal|abuseipdb|shodan|otx|greynoise|maxmind|anthropic)[_-]?(api)?[_-]?key\s*[:=]\s*['"]?[A-Za-z0-9_\-]{16,}'''
+tags = ["key", "threat-intel"]
+
+[[rules]]
+id = "ti-cache-key"
+description = "Cle de chiffrement du cache en clair"
+regex = '''(?i)cache_encryption_key\s*[:=]\s*['"]?[A-Za-z0-9_\-=]{32,}'''
+tags = ["key", "crypto"]
+
+[allowlist]
+description = "Modeles et jeux de test"
+paths = [
+  '''\.env\.example$''',
+  '''tests/fixtures/''',
+  '''README\.md$''',
+]

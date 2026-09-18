@@ -1,0 +1,43 @@
+# ---- Protocole ----
+mcp>=2.0.0
+# Importe directement par server.py pour les annotations d'outils. mcp le
+# tire deja en transitif, mais une dependance directe se declare : sinon un
+# changement chez mcp casse le serveur sans qu'on sache pourquoi.
+pydantic>=2.0.0
+
+# ---- Reseau ----
+aiohttp>=3.9.0
+# Magasin d'autorites de certification. Indispensable : le magasin systeme
+# de Windows refuse a tort plusieurs sources legitimes. Voir la note dans
+# core/http_client.py._contexte_tls().
+certifi>=2026.1.1
+# Resolution DNS avec choix explicite du resolveur — indispensable aux
+# listes noires DNSBL : socket.getaddrinfo n'utilise que le resolveur du
+# systeme, souvent incapable de servir ces zones.
+dnspython>=2.6.0
+requests>=2.31.0
+
+# ---- Scraping (niveau 2) ----
+beautifulsoup4>=4.12.0
+# lxml n'est jamais importe directement : c'est l'analyseur utilise par
+# BeautifulSoup (repli sur html.parser s'il manque).
+lxml>=5.0.0
+
+# ---- Analyse de fichiers ----
+scapy>=2.5.0
+pyshark>=0.6
+pefile>=2023.2.7
+python-magic>=0.4.27; sys_platform != "win32"
+python-magic-bin>=0.4.14; sys_platform == "win32"
+
+# ---- Secrets et chiffrement (REQ-S-02, REQ-S-07) ----
+python-dotenv>=1.0.0
+cryptography>=42.0.0
+keyring>=25.0.0
+
+# ---- Rapports ----
+reportlab>=4.0.0
+
+# ---- Tests ----
+pytest>=8.0.0
+pytest-asyncio>=0.23.0

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "threat-intel": {
+      "command": "C:\\Users\\21626\\Desktop\\SSIR\\ING-5\\art\\MCP Project\\mcp-threat-intel\\.venv\\Scripts\\python.exe",
+      "args": [
+        "C:\\Users\\21626\\Desktop\\SSIR\\ING-5\\art\\MCP Project\\mcp-threat-intel\\server.py"
+      ]
+    }
+  }
+}

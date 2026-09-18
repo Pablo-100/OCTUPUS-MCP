@@ -1,0 +1,425 @@
+"""Configuration centrale du serveur MCP de Threat Intelligence.
+
+Toute valeur numerique intervenant dans le score est definie ici, et nulle
+part ailleurs : c'est ce qui rend le calcul auditable (REQ-S-08).
+Aucun secret n'est ecrit dans ce fichier — les cles proviennent
+exclusivement de l'environnement (REQ-S-02).
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# ---------------------------------------------------------------------
+# Chemins
+# ---------------------------------------------------------------------
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+CACHE_DIR = BASE_DIR / "cache"
+REPORTS_DIR = BASE_DIR / "reports"
+LOGS_DIR = BASE_DIR / "logs"
+LOGO_PATH = BASE_DIR / "image" / "octupus-mark.png"
+
+for _d in (DATA_DIR, CACHE_DIR, REPORTS_DIR, LOGS_DIR):
+    _d.mkdir(parents=True, exist_ok=True)
+
+load_dotenv(BASE_DIR / ".env")
+
+CACHE_DB_PATH = CACHE_DIR / "threat_cache.db"
+
+# Feeds locaux (niveau 1), remplis par scripts/bootstrap.py
+FEED_FILES = {
+    "mitre_attack": DATA_DIR / "mitre_attack.json",
+    "feodo": DATA_DIR / "feodo_blocklist.csv",
+    "spamhaus_drop": DATA_DIR / "spamhaus_drop.txt",
+    "urlhaus": DATA_DIR / "urlhaus_recent.csv",
+    "malwarebazaar": DATA_DIR / "malwarebazaar_recent.csv",
+    "exploitdb": DATA_DIR / "exploitdb.csv",
+    "geolite2": DATA_DIR / "GeoLite2-City.mmdb",
+}
+
+
+# ---------------------------------------------------------------------
+# Types d'IOC
+# ---------------------------------------------------------------------
+class IOCType(str, Enum):
+    IP = "ip"
+    DOMAIN = "domain"
+    URL = "url"
+    HASH_MD5 = "md5"
+    HASH_SHA1 = "sha1"
+    HASH_SHA256 = "sha256"
+    FILE = "file"
+    UNKNOWN = "unknown"
+
+    @property
+    def is_hash(self) -> bool:
+        return self in (IOCType.HASH_MD5, IOCType.HASH_SHA1, IOCType.HASH_SHA256)
+
+
+# ---------------------------------------------------------------------
+# Cache — TTL differencie
+# Un verdict sur un malware reste valide des mois ; une reputation
+# d'adresse IP peut changer en quelques heures.
+# ---------------------------------------------------------------------
+CACHE_TTL_SECONDS = {
+    IOCType.IP: 6 * 3600,
+    IOCType.DOMAIN: 24 * 3600,
+    IOCType.URL: 24 * 3600,
+    IOCType.HASH_MD5: 30 * 86400,
+    IOCType.HASH_SHA1: 30 * 86400,
+    IOCType.HASH_SHA256: 30 * 86400,
+}
+DEFAULT_CACHE_TTL = 24 * 3600
+SCRAPE_CACHE_TTL = 24 * 3600      # regle de scraping n.5 : 24 h minimum
+CACHE_RETENTION_DAYS = 90         # REQ-S-07 : purge automatique
+
+
+# ---------------------------------------------------------------------
+# Scoring deterministe — REQ-S-08
+#
+#   Score_brut = 100 x (somme wi.si.fi) / (somme wi)
+#   fi = 0.5 ** (delta_t_jours / demi_vie)
+#
+# Le denominateur ne porte que sur les sources ayant REPONDU : une source
+# muette ne doit pas diluer le score des autres.
+# ---------------------------------------------------------------------
+SOURCE_WEIGHTS = {
+    "virustotal": 25,
+    "feodo": 20,
+    "urlhaus": 20,
+    "malwarebazaar": 20,
+    "spamhaus": 20,
+    "abuseipdb": 20,
+    "otx": 15,
+    "threatfox": 10,
+    "phishtank": 10,
+    "cisa_kev": 10,
+    "dnsbl": 12,
+    "talos": 8,
+    "ipvoid": 8,
+    "hybrid_analysis": 8,
+    "anyrun": 8,
+    "joesandbox": 8,
+    "cape_sandbox": 8,
+    "openphish": 10,
+    "malshare": 7,
+    "urlvoid": 7,
+    "mxtoolbox": 7,
+    "cybercrimetracker": 7,
+    "malpedia": 7,
+    "shodan": 5,
+    "shodan_internetdb": 5,
+    "nvd": 5,
+}
+DEFAULT_SOURCE_WEIGHT = 5
+
+# Demi-vies de fraicheur, en jours
+FRESHNESS_HALF_LIFE_DAYS = {
+    IOCType.IP: 3,
+    IOCType.DOMAIN: 7,
+    IOCType.URL: 7,
+    IOCType.HASH_MD5: 90,
+    IOCType.HASH_SHA1: 90,
+    IOCType.HASH_SHA256: 90,
+}
+DEFAULT_HALF_LIFE_DAYS = 7
+
+# GreyNoise : correctif applique APRES l'agregation.
+#
+# Note de conception : le cahier des charges note ce correctif "-15" dans le
+# tableau des poids. Un poids negatif injecte dans une moyenne ponderee rend
+# le denominateur instable (il peut tendre vers zero, voire devenir negatif)
+# et le score cesse d'etre borne. Le "-15" est donc applique litteralement,
+# mais sous forme d'ajustement additif en points sur le score agrege : le
+# bornage [0, 100] est preserve et le calcul reste auditable.
+# Voir tools/correlator.py.
+GREYNOISE_BENIGN_ADJUSTMENT = -15
+
+# --- Asymetrie des sources a couverture etroite ---
+#
+# Une liste curee ne repertorie qu'une tranche etroite de la malveillance :
+# Feodo ne connait que des serveurs de commande et controle, Spamhaus que
+# des plages entierement compromises. Quand une telle source repond
+# « absent de ma liste », cela ne prouve PAS la benignite — cela signifie
+# seulement que l'indicateur ne releve pas de sa specialite.
+#
+# Leur silence ne pese donc qu'une fraction de leur poids au denominateur.
+# Sans ce correctif, trois listes curees muettes suffiraient a diluer le
+# verdict d'une quatrieme qui, elle, a identifie la menace.
+NARROW_COVERAGE_SOURCES = {
+    "feodo", "spamhaus", "urlhaus", "malwarebazaar", "threatfox",
+    "cybercrimetracker", "phishtank", "cisa_kev", "malpedia",
+    "openphish", "malshare", "cape_sandbox", "anyrun", "joesandbox",
+}
+NARROW_MISS_WEIGHT_FACTOR = 0.25
+
+# --- Sources probantes ---
+#
+# A l'inverse, le verdict POSITIF de ces memes listes est probant : elles
+# sont verifiees manuellement et leur taux de faux positifs est tres
+# faible. Un serveur repertorie comme C2 actif ne redevient pas benin
+# parce que d'autres sources l'ignorent. Un plancher est donc applique.
+AUTHORITATIVE_SOURCES = {
+    "feodo", "urlhaus", "malwarebazaar", "spamhaus", "cybercrimetracker",
+}
+AUTHORITATIVE_HIT_THRESHOLD = 0.9    # verdict source requis
+AUTHORITATIVE_FRESHNESS_MIN = 0.5    # observation encore recente
+AUTHORITATIVE_SCORE_FLOOR = 75       # plancher sur le score final
+
+# Plafond applique aux infrastructures connues (anti faux positifs)
+ALLOWLIST_SCORE_CAP = 10
+
+ALLOWLIST_IPS = {
+    "8.8.8.8", "8.8.4.4",
+    "1.1.1.1", "1.0.0.1",
+    "9.9.9.9", "149.112.112.112",
+    "208.67.222.222", "208.67.220.220",
+}
+ALLOWLIST_NETWORKS = [
+    "8.8.8.0/24", "8.8.4.0/24",
+    "1.1.1.0/24", "1.0.0.0/24",
+    "104.16.0.0/13",
+    "172.64.0.0/13",
+    "142.250.0.0/15",
+    "13.107.0.0/16",
+]
+ALLOWLIST_DOMAINS = {
+    "google.com", "www.google.com", "cloudflare.com", "microsoft.com",
+    "amazon.com", "apple.com", "github.com", "wikipedia.org",
+}
+
+# Seuils de classification : (min, max, code, action recommandee)
+SCORE_BANDS = [
+    (0, 19, "benin", "Aucune action"),
+    (20, 39, "suspect_faible", "Surveillance passive"),
+    (40, 59, "suspect", "Investigation complementaire"),
+    (60, 79, "probablement_malveillant", "Blocage recommande, validation analyste"),
+    (80, 100, "malveillant_confirme", "Blocage immediat et recherche de compromission"),
+]
+
+
+# ---------------------------------------------------------------------
+# Niveaux d'interrogation — contrainte absolue n.9
+# Cache -> Feeds -> Scraping -> API sans cle -> API avec cle -> API a quota
+# ---------------------------------------------------------------------
+class SourceLevel(int, Enum):
+    CACHE = 0
+    LOCAL_FEED = 1
+    SCRAPING = 2
+    FREE_API = 3
+    KEYED_API = 4
+    QUOTA_API = 5
+
+
+# Arret anticipe : on cesse de descendre en niveaux des que la couverture
+# ponderee atteint ce seuil avec assez de sources concordantes.
+EARLY_STOP_COVERAGE = 0.55
+EARLY_STOP_MIN_SOURCES = 3
+
+
+# ---------------------------------------------------------------------
+# Quotas par source
+# ---------------------------------------------------------------------
+@dataclass(frozen=True)
+class RateLimit:
+    """Contrainte de debit d'une source."""
+    per_minute: int | None = None
+    per_day: int | None = None
+    min_interval_s: float = 0.0
+
+
+RATE_LIMITS = {
+    "virustotal": RateLimit(per_minute=4, per_day=500, min_interval_s=15.0),
+    "abuseipdb": RateLimit(per_day=1000, min_interval_s=0.2),
+    "shodan": RateLimit(per_minute=60, min_interval_s=1.0),
+    "otx": RateLimit(min_interval_s=0.1),
+    "greynoise": RateLimit(min_interval_s=0.2),
+    "nvd": RateLimit(per_minute=5, min_interval_s=6.0),
+    # Scraping : regle n.3 — 2 a 3 secondes entre deux requetes
+    "dnsbl": RateLimit(min_interval_s=0.3),
+    "talos": RateLimit(min_interval_s=3.0),
+    "ipvoid": RateLimit(min_interval_s=3.0),
+    "urlvoid": RateLimit(min_interval_s=3.0),
+    "mxtoolbox": RateLimit(min_interval_s=3.0),
+    "cybercrimetracker": RateLimit(min_interval_s=2.5),
+    "hybrid_analysis": RateLimit(min_interval_s=3.0),
+    "malpedia": RateLimit(min_interval_s=2.5),
+    "anyrun": RateLimit(min_interval_s=3.0),
+    "joesandbox": RateLimit(min_interval_s=3.0),
+    # Instances publiques offertes : on se tient loin de leurs limites.
+    "cape_sandbox": RateLimit(per_minute=10, min_interval_s=3.0),
+    "malshare": RateLimit(per_day=2000, min_interval_s=1.0),
+    # Le flux OpenPhish n'est telecharge qu'une fois par heure.
+    "openphish": RateLimit(min_interval_s=5.0),
+    # Redaction externe : mesure sur le palier gratuit d'apinex.bond,
+    # deux requetes rapprochees sur trois repartent en HTTP 429. Le
+    # defaut de 0,5 s gaspillait donc une analyse sur deux. La narration
+    # est de toute facon a l'echelle humaine : une analyse, un appel.
+    "narrator": RateLimit(per_minute=6, min_interval_s=6.0),
+}
+DEFAULT_RATE_LIMIT = RateLimit(min_interval_s=0.5)
+
+
+# ---------------------------------------------------------------------
+# Reseau
+# ---------------------------------------------------------------------
+HTTP_TIMEOUT_S = 12
+HTTP_MAX_REDIRECTS = 3       # revalides un par un (REQ-S-05)
+VERIFY_TLS = True            # contrainte absolue n.2 — jamais False
+
+SCRAPER_CONTACT = os.getenv("SCRAPER_CONTACT_EMAIL", "contact@example.edu")
+USER_AGENT = (f"MCP-ThreatIntel/1.0 (academic project ISET; "
+              f"contact: {SCRAPER_CONTACT})")
+
+# REQ-S-05 : plages interdites, verifiees AVANT toute requete
+SSRF_BLOCKED_NETWORKS = [
+    "0.0.0.0/8",
+    "127.0.0.0/8",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "169.254.0.0/16",
+    "100.64.0.0/10",
+    "192.0.0.0/24",
+    "192.0.2.0/24",
+    "198.18.0.0/15",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+    "255.255.255.255/32",
+]
+SSRF_BLOCKED_NETWORKS_V6 = [
+    "::1/128",
+    "fc00::/7",
+    "fe80::/10",
+    "::/128",
+    "ff00::/8",
+]
+ALLOWED_URL_SCHEMES = {"http", "https"}
+
+# --- Resolveurs pour les listes noires DNS ---
+#
+# Essayes dans cet ordre, on garde la premiere reponse exploitable.
+# Pourquoi ne pas se contenter du resolveur systeme :
+#   * un reseau derriere un portail captif ne sert pas ces zones ;
+#   * Spamhaus REFUSE les gros resolveurs publics (127.255.255.254) ;
+#   * Quad9 repond correctement, d'ou sa place en tete.
+# None = resolveur du systeme.
+DNSBL_RESOLVERS = [
+    ("9.9.9.9", "149.112.112.112"),   # Quad9
+    None,                              # resolveur du systeme
+    ("208.67.222.222", "208.67.220.220"),  # OpenDNS
+]
+
+# Deux plafonds distincts, parce que les deux operations n'ont pas du tout
+# le meme profil :
+#
+#   HACHAGE — lecture en flux par blocs de 64 Ko. La memoire consommee ne
+#   depend PAS de la taille du fichier. Un plafond bas ici n'apporte aucune
+#   securite et empeche des usages legitimes : verifier l'empreinte d'une
+#   image ISO de 3 Go est exactement ce qu'un analyste fait.
+#
+#   ANALYSE APPROFONDIE — extraction de chaines, parsing PE. Celle-ci
+#   charge reellement des donnees en memoire, donc son plafond reste bas.
+#
+# AUCUN REFUS FONDE SUR LA TAILLE.
+#
+# Les valeurs ci-dessous sont des FENETRES DE LECTURE, pas des seuils de
+# rejet. Un fichier plus gros est traite quand meme ; seule la portion
+# examinee est bornee, et le rapport dit laquelle.
+#
+# Pourquoi aucun plafond : le hachage lit par blocs de 64 Ko et consomme
+# une memoire constante ; l'analyse statique ne lit qu'une fenetre en
+# tete ; PcapReader est incremental. Refuser un fichier de 3 Go ne
+# protegeait donc de rien, et empechait l'usage le plus courant — une
+# image disque, un dump memoire, une capture longue.
+#
+# La fenetre de dissection est genereuse par defaut et reglable : c'est
+# elle, et elle seule, qui determine la memoire consommee.
+DEEP_SCAN_WINDOW_BYTES = int(
+    os.getenv("DEEP_SCAN_WINDOW_MB", "64")) * 1024 * 1024
+
+# Au-dela de ce volume, le hachage prend un temps sensible : on le
+# signale dans le rapport au lieu de laisser croire a un blocage.
+HASH_SLOW_HINT_BYTES = 2 * 1024 * 1024 * 1024         # 2 Go
+
+# Au-dela, on previent que le calcul va prendre du temps
+LARGE_FILE_WARN_BYTES = 512 * 1024 * 1024
+
+HASH_CHUNK_SIZE = 64 * 1024        # blocs de 64 Ko (REQ-S-01)
+MAX_SANITIZED_TEXT_LEN = 500       # troncature du texte tiers
+
+# Entropie au-dela de laquelle une section PE est jugee empaquetee
+PE_ENTROPY_PACKED_THRESHOLD = 7.2
+
+
+# ---------------------------------------------------------------------
+# Cles API — lues uniquement depuis l'environnement (REQ-S-02)
+# ---------------------------------------------------------------------
+@dataclass
+class APIKeys:
+    virustotal: str | None = field(
+        default_factory=lambda: os.getenv("VIRUSTOTAL_API_KEY") or None)
+    abuseipdb: str | None = field(
+        default_factory=lambda: os.getenv("ABUSEIPDB_API_KEY") or None)
+    shodan: str | None = field(
+        default_factory=lambda: os.getenv("SHODAN_API_KEY") or None)
+    otx: str | None = field(
+        default_factory=lambda: os.getenv("OTX_API_KEY") or None)
+    greynoise: str | None = field(
+        default_factory=lambda: os.getenv("GREYNOISE_API_KEY") or None)
+    malshare: str | None = field(
+        default_factory=lambda: os.getenv("MALSHARE_API_KEY") or None)
+    maxmind_account: str | None = field(
+        default_factory=lambda: os.getenv("MAXMIND_ACCOUNT_ID") or None)
+    maxmind_license: str | None = field(
+        default_factory=lambda: os.getenv("MAXMIND_LICENSE_KEY") or None)
+    anthropic: str | None = field(
+        default_factory=lambda: os.getenv("ANTHROPIC_API_KEY") or None)
+
+    def available(self) -> dict[str, bool]:
+        """Quelles sources a cle sont utilisables. Ne revele aucune valeur."""
+        return {
+            "virustotal": bool(self.virustotal),
+            "abuseipdb": bool(self.abuseipdb),
+            "shodan": bool(self.shodan),
+            "otx": bool(self.otx),
+            "greynoise": bool(self.greynoise),
+            "malshare": bool(self.malshare),
+            "maxmind": bool(self.maxmind_account and self.maxmind_license),
+        }
+
+
+API_KEYS = APIKeys()
+
+
+def redact(text: str) -> str:
+    """Retire toute cle API connue d'une chaine avant journalisation.
+
+    Aucune cle, meme partielle, ne doit apparaitre dans un log ou un
+    message d'erreur (REQ-S-02).
+    """
+    if not text:
+        return text
+    for value in (
+        API_KEYS.virustotal, API_KEYS.abuseipdb, API_KEYS.shodan,
+        API_KEYS.otx, API_KEYS.greynoise, API_KEYS.malshare,
+        API_KEYS.maxmind_license,
+        API_KEYS.anthropic,
+    ):
+        if value and len(value) >= 8:
+            text = text.replace(value, "***REDACTED***")
+    return text
+
+
+def band_for_score(score: float) -> tuple[str, str]:
+    """Retourne (code de bande, action recommandee) pour un score 0-100."""
+    s = max(0, min(100, int(round(score))))
+    for lo, hi, code, action in SCORE_BANDS:
+        if lo <= s <= hi:
+            return code, action
+    return "inconnu", "Indetermine"

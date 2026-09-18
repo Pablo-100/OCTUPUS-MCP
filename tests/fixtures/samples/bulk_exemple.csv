@@ -1,0 +1,8 @@
+type,valeur,tlp
+ip,8.8.8.8,CLEAR
+ip,1.1.1.1,CLEAR
+domain,google.com,CLEAR
+ip,50.16.16.211,CLEAR
+url,https://example.com/,CLEAR
+sha256,275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f,CLEAR
+ip,pas-une-ip,CLEAR

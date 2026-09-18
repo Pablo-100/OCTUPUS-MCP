@@ -1,0 +1,199 @@
+"""Listes noires interrogees directement par DNS — niveau 3, sans cle.
+
+Pourquoi ce connecteur existe
+-----------------------------
+Le cahier des charges prevoyait IPVoid et MXToolbox, deux sites qui
+agregent des listes noires et publient un compteur « n / m ». Tous deux
+refusent desormais l'acces automatise : IPVoid exige un jeton de
+formulaire, MXToolbox repond 401.
+
+Or ces sites ne font qu'interroger des DNSBL — des listes noires publiees
+comme zones DNS. On peut le faire directement, et c'est strictement
+meilleur : aucune page a analyser donc rien qui casse quand la mise en
+page change, reponse en quelques dizaines de millisecondes, protocole
+prevu pour cet usage, et l'on sait QUELLE liste a repondu au lieu d'un
+compteur agrege opaque.
+
+Mecanisme : pour verifier 45.33.32.156 dans `zen.spamhaus.org`, on resout
+`156.32.33.45.zen.spamhaus.org`. Une reponse signifie « inscrite ».
+
+Pourquoi un resolveur explicite
+-------------------------------
+socket.getaddrinfo emploie le resolveur du systeme, et c'est precisement
+ce qu'il ne faut pas ici. Trois obstacles, tous rencontres en conditions
+reelles :
+
+  * un reseau d'etablissement derriere un portail captif ne resout pas
+    ces zones du tout ;
+  * Spamhaus REFUSE les requetes venant des gros resolveurs publics et
+    repond 127.255.255.254 — un code de refus, pas un classement ;
+  * confondre « refusee » et « absente » produirait un faux verdict de
+    benignite, exactement l'erreur que le projet cherche a eviter.
+
+Le connecteur essaie donc plusieurs resolveurs, distingue le refus de
+l'absence, et n'accorde a une zone le statut « propre » que si elle a
+reellement repondu.
+"""
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import logging
+
+import config
+from config import IOCType, SourceLevel
+from core.models import IOC, SourceResult
+from core.tlp import TLPGate
+from tools.apis.base import Connector
+
+log = logging.getLogger("threat_intel.dnsbl")
+
+# Zones interrogeables pour un usage non commercial et a faible volume.
+# Le poids reflete la reputation de la liste.
+ZONES = [
+    ("zen.spamhaus.org",       "Spamhaus ZEN",        1.00),
+    ("bl.spamcop.net",         "SpamCop",             0.85),
+    ("b.barracudacentral.org", "Barracuda",           0.80),
+    ("bl.blocklist.de",        "Blocklist.de",        0.75),
+    ("dnsbl.sorbs.net",        "SORBS",               0.70),
+    ("all.s5h.net",            "s5h",                 0.60),
+    ("dnsbl-1.uceprotect.net", "UCEPROTECT niveau 1", 0.45),
+]
+
+# Codes signifiant « requete refusee » et non « adresse inscrite ».
+# 127.255.255.254 : resolveur public non autorise (Spamhaus).
+# 127.255.255.252/255 : volume excessif, ou zone desactivee.
+_CODES_DE_REFUS = {
+    "127.255.255.250", "127.255.255.251", "127.255.255.252",
+    "127.255.255.253", "127.255.255.254", "127.255.255.255",
+}
+
+_TIMEOUT_S = 4.0
+
+# Statuts internes d'une interrogation de zone
+_INSCRITE, _ABSENTE, _REFUSEE, _MUETTE = "inscrite", "absente", "refusee", "muette"
+
+
+def _interroge(nom: str) -> tuple[str, list[str]]:
+    """Resout un nom sur les resolveurs configures, dans l'ordre.
+
+    Retourne (statut, codes). On s'arrete au premier resolveur qui rend
+    une reponse exploitable — inscrite ou absente. Un refus fait passer au
+    resolveur suivant : c'est peut-etre celui-la qui est autorise.
+    """
+    try:
+        import dns.exception
+        import dns.resolver
+    except ImportError:
+        return _MUETTE, []
+
+    dernier = _MUETTE
+    for serveurs in config.DNSBL_RESOLVERS:
+        resolveur = dns.resolver.Resolver(configure=(serveurs is None))
+        if serveurs:
+            resolveur.nameservers = list(serveurs)
+        resolveur.timeout = _TIMEOUT_S
+        resolveur.lifetime = _TIMEOUT_S
+
+        try:
+            reponse = resolveur.resolve(nom, "A")
+        except dns.resolver.NXDOMAIN:
+            dernier = _ABSENTE
+            continue          # peut-etre ce resolveur ne sert-il pas la zone
+        except (dns.resolver.NoAnswer, dns.resolver.NoNameservers):
+            dernier = _MUETTE
+            continue
+        except (dns.exception.Timeout, Exception):
+            dernier = _MUETTE
+            continue
+
+        codes = sorted({r.address for r in reponse})
+        utiles = [c for c in codes if c not in _CODES_DE_REFUS]
+        if utiles:
+            return _INSCRITE, utiles
+        dernier = _REFUSEE       # refus explicite : on tente le suivant
+
+    return dernier, []
+
+
+class DNSBLConnector(Connector):
+    """Interroge les listes noires publiees en zones DNS."""
+
+    name = "dnsbl"
+    level = SourceLevel.FREE_API
+    supports = {IOCType.IP}
+
+    async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
+        try:
+            addr = ipaddress.ip_address(ioc.value)
+        except ValueError:
+            return self.clean()
+
+        if addr.version != 4:
+            return self.clean(
+                evidence=["DNSBL : les listes interrogees ne couvrent que l'IPv4."]
+            )
+
+        inverse = ".".join(reversed(ioc.value.split(".")))
+
+        async def une_zone(zone: str, libelle: str, poids: float) -> dict:
+            statut, codes = await asyncio.to_thread(_interroge, f"{inverse}.{zone}")
+            return {"zone": zone, "liste": libelle, "poids": poids,
+                    "statut": statut, "codes": codes}
+
+        resultats = [
+            r for r in await asyncio.gather(
+                *(une_zone(z, l, p) for z, l, p in ZONES),
+                return_exceptions=True)
+            if isinstance(r, dict)
+        ]
+
+        inscriptions = [r for r in resultats if r["statut"] == _INSCRITE]
+        absences = [r for r in resultats if r["statut"] == _ABSENTE]
+        refus = [r for r in resultats if r["statut"] in (_REFUSEE, _MUETTE)]
+
+        data = {
+            "listed_count": len(inscriptions),
+            "answered_count": len(inscriptions) + len(absences),
+            "refused_count": len(refus),
+            "checked_total": len(ZONES),
+            "listings": [
+                {"liste": r["liste"], "zone": r["zone"], "codes": r["codes"]}
+                for r in inscriptions
+            ],
+            "refused_zones": [r["liste"] for r in refus],
+        }
+
+        # Aucune zone n'a repondu : ce n'est pas un verdict de benignite,
+        # c'est une absence d'information. La source se declare muette
+        # plutot que de faire croire a une adresse propre.
+        if not inscriptions and not absences:
+            return self.down(
+                "Aucune liste n'a repondu — resolveur DNS incapable de servir "
+                "ces zones, ou requetes refusees. Voir config.DNSBL_RESOLVERS."
+            )
+
+        if not inscriptions:
+            note = (f"DNSBL : absente des {len(absences)} liste(s) noire(s) "
+                    "ayant repondu")
+            if refus:
+                note += f" ({len(refus)} n'ont pas repondu)"
+            return self.clean(data=data, evidence=[note + "."])
+
+        # Le score suit la reputation de la liste la plus fiable ayant
+        # repondu, majore par la convergence : figurer sur cinq listes est
+        # plus probant que sur une seule.
+        meilleur = max(r["poids"] for r in inscriptions)
+        convergence = min(0.25, 0.06 * (len(inscriptions) - 1))
+        score = min(1.0, meilleur * 0.75 + convergence)
+
+        noms = ", ".join(r["liste"] for r in inscriptions[:4])
+        return self.ok(
+            score=score,
+            data=data,
+            mitre=["T1583"],   # Acquisition d'infrastructure
+            evidence=[
+                f"DNSBL : inscrite sur {len(inscriptions)} liste(s) noire(s) "
+                f"sur {len(inscriptions) + len(absences)} ayant repondu — {noms}."
+            ],
+        )

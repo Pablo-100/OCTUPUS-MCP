@@ -1,0 +1,235 @@
+/* ====================================================================
+   OCTUPUS MCP — rendu détaillé
+   Tout ce qu'une analyse produit est affiché. Rien n'est tronqué en
+   silence : ce qui est long va dans un bloc dépliable, jamais à la
+   poubelle. Un analyste doit pouvoir descendre jusqu'à la donnée brute
+   rendue par chaque source.
+   ==================================================================== */
+(function (global) {
+  "use strict";
+
+  const esc = (s) => String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+  // ------------------------------------------------------------------
+  // Aides de mise en forme
+  // ------------------------------------------------------------------
+  const t = (k, v) => global.I18N.t(k, v);
+
+  // Les libelles des champs bruts vivent dans i18n.js : ils doivent
+  // suivre la langue choisie, et un champ inconnu reste lisible tel quel.
+  const libelle = (k) => {
+    const rendu = t("fl." + k);
+    return rendu === "fl." + k ? k.replace(/_/g, " ") : rendu;
+  };
+
+  function valeur(v) {
+    if (v === null || v === undefined || v === "") return null;
+    if (typeof v === "boolean") return v ? t("c.yes") : t("c.no");
+    if (Array.isArray(v)) {
+      if (!v.length) return null;
+      if (typeof v[0] === "object") return t("c.entries", { n: v.length });
+      return v.map(String).join(", ");
+    }
+    if (typeof v === "object") {
+      const n = Object.keys(v).length;
+      return n ? t("c.fields", { n: n }) : null;
+    }
+    return String(v);
+  }
+
+  /** Table clé/valeur des données brutes d'une source. */
+  function tableDonnees(data) {
+    const lignes = [];
+    Object.keys(data || {}).forEach(k => {
+      const v = valeur(data[k]);
+      if (v === null) return;
+      const long = v.length > 90;
+      lignes.push(`<tr>
+        <th>${esc(libelle(k))}</th>
+        <td class="${long ? "long" : ""}">${esc(v)}</td>
+      </tr>`);
+    });
+    if (!lignes.length) return "";
+    return `<table class="kv">${lignes.join("")}</table>`;
+  }
+
+  /** Bloc dépliable. Le détail est disponible, pas imposé. */
+  function repliable(titre, contenu, ouvert) {
+    if (!contenu) return "";
+    return `<details class="repli"${ouvert ? " open" : ""}>
+      <summary>${esc(titre)}</summary>
+      <div class="repli-corps">${contenu}</div>
+    </details>`;
+  }
+
+  function jsonBrut(objet, titre) {
+    return repliable(titre || t("b.rawJson"),
+      `<pre class="json">${esc(JSON.stringify(objet, null, 2))}</pre>`);
+  }
+
+  // ------------------------------------------------------------------
+  // Une source, en entier
+  // ------------------------------------------------------------------
+  // Seule la teinte est figee : le libelle suit la langue.
+  const TEINTE_ETAT = {
+    ok: "#ff8c42", not_found: "#00e5a0", unavailable: "#60738f",
+    no_key: "#60738f", blocked: "#ffb800",
+  };
+
+  /**
+   * @param s             la source et ses mesures
+   * @param denominateur  somme des poids effectifs de l'analyse. Sans
+   *                      lui, la contribution ne peut pas etre rapportee
+   *                      au score final ; on l'omet alors plutot que
+   *                      d'afficher un nombre qui ne veut rien dire.
+   */
+  /** Part de cette source dans le score final, sur 100. */
+  function contribution(s, denominateur) {
+    const actif = s.status === "ok" || s.status === "not_found";
+    if (!actif) {
+      return `<span><em>${t("s.contribution")}</em><b>\u2014</b></span>`;
+    }
+    const poids = s.effective_weight != null ? s.effective_weight : s.weight;
+    const terme = 100 * poids * s.normalized_score
+                * (s.freshness != null ? s.freshness : 1);
+
+    // Sans denominateur, le terme brut n'est pas rapportable au score
+    // final : on le nomme pour ce qu'il est plutot que de le maquiller.
+    if (!denominateur) {
+      return `<span><em>${t("s.numeratorTerm")}</em>`
+           + `<b>${terme.toFixed(2)}</b></span>`;
+    }
+    const part = terme / denominateur;
+    return `<span title="${terme.toFixed(2)} / ${denominateur}">`
+         + `<em>${t("s.contribution")}</em>`
+         + `<b>${part.toFixed(1)}<i class="sur">/100</i></b></span>`;
+  }
+
+  function source(s, denominateur) {
+    const etatC = TEINTE_ETAT[s.status] || "#60738f";
+    const etatTxt = TEINTE_ETAT[s.status] ? t("st." + s.status) : s.status;
+    const c = s.normalized_score >= 0.5 ? "#ff4757"
+            : s.normalized_score > 0 ? "#ffb800" : "#00e5a0";
+    const actif = s.status === "ok" || s.status === "not_found";
+
+    let corps = `<div class="src-meta">
+      <span><em>${t("s.normalized")}</em><b style="color:${c}">${s.normalized_score.toFixed(3)}</b></span>
+      <span><em>${t("s.weight")}</em><b>${s.weight}</b></span>
+      ${s.effective_weight != null && s.effective_weight !== s.weight
+        ? `<span><em>${t("s.effWeight")}</em><b style="color:#ffb800">${s.effective_weight}</b></span>` : ""}
+      <span><em>${t("s.freshness")}</em><b>${s.freshness != null ? s.freshness.toFixed(3) : "1.000"}</b></span>
+      ${contribution(s, denominateur)}
+      <span><em>${t("s.level")}</em><b>${esc(s.level.toLowerCase())}</b></span>
+      <span><em>${t("s.origin")}</em><b>${s.from_cache ? t("s.cache") : t("s.network")}</b></span>
+      ${s.observed_at ? `<span><em>${t("s.observed")}</em><b>${esc(s.observed_at.slice(0, 16).replace("T", " "))}</b></span>` : ""}
+    </div>`;
+
+    if (s.evidence && s.evidence.length) {
+      corps += `<ul class="preuves">` +
+        s.evidence.map(e => `<li>${esc(e)}</li>`).join("") + `</ul>`;
+    }
+    if (s.error) {
+      corps += `<p class="src-erreur">${esc(s.error)}</p>`;
+    }
+    if (s.mitre && s.mitre.length) {
+      corps += `<p class="src-mitre">${t("s.declared")} ` +
+        s.mitre.map(id => `<span class="tech-id">${esc(id)}</span>`).join(" ") + `</p>`;
+    }
+
+    const brut = tableDonnees(s.data);
+    if (brut) corps += repliable(t("s.raw"), brut);
+
+    // Cas particuliers qui méritent leur propre tableau
+    if (s.data && Array.isArray(s.data.listings) && s.data.listings.length) {
+      corps += repliable(t("fl.blacklists"),
+        `<table class="kv">` + s.data.listings.map(l =>
+          `<tr><th>${esc(l.liste)}</th><td class="mono">${esc((l.codes || []).join(", "))}
+           <span class="zone">${esc(l.zone)}</span></td></tr>`).join("") + `</table>`, true);
+    }
+    if (s.data && Array.isArray(s.data.details) && s.data.details.length) {
+      corps += repliable(t("fl.details") + " CVE",
+        `<table class="kv">` + s.data.details.map(d =>
+          `<tr><th class="mono">${esc(d.cve)}</th><td>
+            <b style="color:${(d.cvss_score || 0) >= 9 ? "#ff4757" : (d.cvss_score || 0) >= 7 ? "#ff8c42" : "#ffb800"}">
+            CVSS ${d.cvss_score != null ? d.cvss_score : "?"}</b>
+            ${d.severity ? " · " + esc(d.severity) : ""}
+            ${d.description ? "<br>" + esc(d.description) : ""}</td></tr>`).join("") + `</table>`, true);
+    }
+
+    return `<details class="src-bloc${actif ? "" : " muette"}"${actif ? " open" : ""}>
+      <summary>
+        <span class="puce" style="background:${actif ? c : "#60738f"}"></span>
+        <span class="src-nom">${esc(s.source)}</span>
+        <span class="src-etat" style="color:${etatC}">${esc(etatTxt)}</span>
+        <span class="src-score" style="color:${actif ? c : "#60738f"}">${actif ? s.normalized_score.toFixed(2) : "—"}</span>
+      </summary>
+      <div class="src-detail">${corps}</div>
+    </details>`;
+  }
+
+  // ------------------------------------------------------------------
+  // Une technique MITRE, en entier
+  // ------------------------------------------------------------------
+  function technique(x) {
+    let h = `<div class="technique">
+      <div class="tech-tete">
+        <a class="tech-id" href="${esc(x.url || "#")}" target="_blank" rel="noopener">${esc(x.id)}</a>
+        <span class="tech-nom">${esc(x.name)}</span>
+        ${x.tactic ? `<span class="tech-tactique">${esc(x.tactic)}</span>` : ""}
+        <span class="tech-prio p${x.priority}">${t("m.priority", { n: x.priority })}</span>
+      </div>
+      <p class="tech-base">${esc(x.basis)} — ${t("au.source").toLowerCase()}: ${esc((x.sources || []).join(", ") || "n/a")}</p>`;
+    if (x.description) h += `<p class="tech-desc">${esc(x.description)}</p>`;
+    if (x.groups && x.groups.length) {
+      h += `<p class="tech-groupes"><em>${t("m.groups")}</em> ${esc(x.groups.join(", "))}</p>`;
+    }
+    if (x.mitigations && x.mitigations.length) {
+      h += `<p class="tech-groupes"><em>${t("m.mitigations")}</em> ${esc(x.mitigations.join(", "))}</p>`;
+    }
+    return h + `</div>`;
+  }
+
+  // ------------------------------------------------------------------
+  // Audit complet du calcul
+  // ------------------------------------------------------------------
+  function audit(a, explication) {
+    if (!a || !a.contributions) return "";
+    let h = `<div class="audit-chiffres">
+      <span><em>${t("au.numerator")}</em><b>${a.numerator}</b></span>
+      <span><em>${t("au.denominator")}</em><b>${a.denominator}</b></span>
+      <span><em>${t("au.rawScore")}</em><b>${a.raw_score}</b></span>
+      <span><em>${t("au.finalScore")}</em><b>${a.final_score}</b></span>
+      <span><em>${t("au.halfLife")}</em><b>${a.half_life_days} d</b></span>
+      <span><em>${t("au.coverage")}</em><b>${a.coverage}</b></span>
+      <span><em>${t("au.concordance")}</em><b>${a.concordance}</b></span>
+      <span><em>${t("au.breadth")}</em><b>${a.breadth != null ? a.breadth : "—"}</b></span>
+    </div>
+    <table class="audit-table"><thead><tr>
+      <th>${t("au.source")}</th><th class="n">${t("au.weight")}</th><th class="n">${t("au.effective")}</th>
+      <th class="n">${t("au.verdict")}</th><th class="n">${t("s.freshness")}</th><th class="n">${t("au.points")}</th>
+    </tr></thead><tbody>`;
+    a.contributions.slice().sort((x, y) => y.contribution_points - x.contribution_points)
+      .forEach(c => {
+        h += `<tr><td>${esc(c.source)}${c.narrow_miss_discount
+            ? ` <span class="abattement">${t("au.narrowMiss")}</span>` : ""}</td>
+          <td class="n">${c.weight}</td>
+          <td class="n">${c.effective_weight != null ? c.effective_weight : c.weight}</td>
+          <td class="n">${c.normalized_score.toFixed(3)}</td>
+          <td class="n">${c.freshness.toFixed(3)}</td>
+          <td class="n">${c.contribution_points.toFixed(2)}</td></tr>`;
+      });
+    h += `</tbody></table>`;
+    h += `<p class="audit-note">${t("au.tiers")} ${esc((a.levels_queried || []).join(" → ") || t("c.none"))}`;
+    if (a.stopped_early) h += ` · ${t("au.earlyStop", { n: a.quota_calls_saved })}`;
+    h += `</p>`;
+    if (explication) h += `<pre class="formule">${esc(explication)}</pre>`;
+    return h;
+  }
+
+  global.OctupusDetail = {
+    esc, libelle, valeur, tableDonnees, repliable, jsonBrut,
+    source, technique, audit,
+  };
+})(window);

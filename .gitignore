@@ -1,0 +1,56 @@
+# ---- SECRETS : jamais versionnes (REQ-S-02) ----
+.env
+*.key
+*.pem
+secrets/
+
+# ---- Donnees telechargees (feeds, bundles, bases) ----
+data/
+!data/.gitkeep
+
+# ---- Cache chiffre + journaux ----
+cache/*.db
+cache/*.db-journal
+cache/*.sqlite
+logs/
+*.log
+
+# ---- Rapports generes ----
+reports/
+*.pdf
+!docs/**/*.pdf
+
+# ---- Echantillons d'analyse (peuvent etre malveillants) ----
+samples/
+*.exe
+*.dll
+*.bin
+!tests/fixtures/**
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+
+# ---- IDE / OS ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Etat d execution (quotas consommes)
+cache/quota_state.json
+cache/.cache_key
+
+# Capture de test regeneree a chaque execution
+tests/fixtures/pcap/*.pcap

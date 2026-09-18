@@ -1,0 +1,338 @@
+"""Moteur de correlation et de scoring deterministe — REQ-S-08.
+
+Le score N'EST PAS calcule par le modele de langage. C'est une fonction
+pure : memes entrees, meme sortie, a chaque execution et sur n'importe
+quelle machine.
+
+Ce choix n'est pas cosmetique. Un score produit par un modele serait
+non reproductible (68 puis 73 sans que rien n'ait change), non auditable
+(impossible d'expliquer pourquoi ce chiffre) et expose a l'hallucination.
+Or un score de menace fonde des decisions operationnelles — bloquer une
+adresse, isoler un poste — qui doivent pouvoir etre justifiees apres coup.
+
+    Score_brut = 100 x (somme wi.si.fi) / (somme wi)
+    fi         = 0.5 ** (delta_t_jours / demi_vie)
+
+Le denominateur ne porte que sur les sources ayant REPONDU : une source
+en panne ne doit pas diluer le verdict des autres.
+"""
+from __future__ import annotations
+
+import re
+
+from datetime import datetime, timezone
+
+import config
+from config import IOCType
+from core.models import IOC, Analysis, SourceResult, Status
+from core import validators
+
+
+def freshness_factor(observed_at: datetime | None, half_life_days: float) -> float:
+    """Facteur de decroissance fi de la formule.
+
+    Une observation d'aujourd'hui vaut 1,0 ; une observation vieille d'une
+    demi-vie vaut 0,5 ; deux demi-vies, 0,25. Une source qui ne date pas
+    son observation est consideree comme actuelle — c'est le cas des feeds
+    locaux, qui ne contiennent par construction que des entrees vivantes.
+    """
+    if observed_at is None:
+        return 1.0
+    if half_life_days <= 0:
+        return 1.0
+    if observed_at.tzinfo is None:
+        observed_at = observed_at.replace(tzinfo=timezone.utc)
+
+    delta_days = (datetime.now(timezone.utc) - observed_at).total_seconds() / 86400.0
+    if delta_days <= 0:
+        return 1.0
+    factor = 0.5 ** (delta_days / half_life_days)
+    return max(0.0, min(1.0, factor))
+
+
+def _greynoise_benign(results: list[SourceResult]) -> SourceResult | None:
+    """Repere un verdict GreyNoise « bruit de fond d'Internet »."""
+    for r in results:
+        if r.source == "greynoise" and r.responded:
+            if r.data.get("classification") in ("benign", "benign_mass_scanner"):
+                return r
+    return None
+
+
+def _deduplicate(results: list[SourceResult]) -> list[SourceResult]:
+    """Une source, une voix.
+
+    Une meme source peut etre interrogee par deux chemins : MalwareBazaar
+    et URLhaus existent a la fois en feed local (niveau 1) et en API
+    (niveau 3). Sans deduplication, un « inconnu de nos bases » compterait
+    deux fois au denominateur et ecraserait le score des autres sources.
+
+    En cas de doublon, on retient le verdict le PLUS INFORME : une source
+    qui connait l'indicateur l'emporte sur la meme source qui l'ignore, et
+    une reponse fraiche l'emporte sur une reponse issue du cache.
+    """
+    def rang(r: SourceResult) -> tuple:
+        return (
+            r.status == Status.OK,      # connaitre l'IOC prime
+            r.score,                    # puis le signal le plus fort
+            not r.from_cache,           # puis la fraicheur
+            -int(r.level),              # puis la source la moins couteuse
+        )
+
+    best: dict[str, SourceResult] = {}
+    for r in results:
+        current = best.get(r.source)
+        if current is None or rang(r) > rang(current):
+            best[r.source] = r
+    return list(best.values())
+
+
+def correlate(ioc: IOC, results: list[SourceResult]) -> Analysis:
+    """Agrege les verdicts en un score borne, trace et reproductible."""
+    results = _deduplicate(results)
+    analysis = Analysis(ioc=ioc, results=list(results))
+    half_life = float(ioc.half_life_days)
+
+    responding = [r for r in results if r.responded]
+
+    # ---- Etapes 1 a 3 : normalisation, fraicheur, agregation ----------
+    numerator = 0.0
+    denominator = 0.0
+    contributions: list[dict] = []
+
+    authoritative_hit: SourceResult | None = None
+
+    for r in responding:
+        w = float(r.weight)
+        s = float(r.score)
+        f = freshness_factor(r.observed_at, half_life)
+
+        # Asymetrie : le silence d'une source specialisee ne prouve rien.
+        narrow_miss = (
+            r.status == Status.NOT_FOUND
+            and r.source in config.NARROW_COVERAGE_SOURCES
+        )
+        effective_w = w * config.NARROW_MISS_WEIGHT_FACTOR if narrow_miss else w
+
+        numerator += effective_w * s * f
+        denominator += effective_w
+
+        if (r.source in config.AUTHORITATIVE_SOURCES
+                and s >= config.AUTHORITATIVE_HIT_THRESHOLD
+                and f >= config.AUTHORITATIVE_FRESHNESS_MIN):
+            authoritative_hit = r
+
+        contributions.append({
+            "source": r.source,
+            "weight": w,
+            "effective_weight": round(effective_w, 2),
+            "narrow_miss_discount": narrow_miss,
+            "normalized_score": round(s, 4),
+            "freshness": round(f, 4),
+            "contribution_points": round(100.0 * effective_w * s * f, 2),
+        })
+
+    if denominator == 0.0:
+        # Aucune source n'a repondu : pas de verdict, et il faut le dire.
+        analysis.score = 0.0
+        analysis.confidence = 0.0
+        analysis.band = "indetermine"
+        analysis.recommended_action = (
+            "Aucune source n'a repondu. Verdict impossible — ne pas conclure."
+        )
+        analysis.degraded = True
+        analysis.degraded_notice = (
+            "Aucune source consultable. Ce resultat ne constitue pas un verdict."
+        )
+        analysis.adjustments = []
+        return analysis
+
+    raw_score = 100.0 * numerator / denominator
+    score = raw_score
+    adjustments: list[dict] = []
+
+    # ---- Etape 4 : corrections --------------------------------------
+    # 4a. Liste blanche d'infrastructures connues.
+    #     Sans elle, 8.8.8.8 — qui cumule des milliers de signalements
+    #     errones — serait classe malveillant, et l'outil perdrait toute
+    #     credibilite des la premiere demonstration.
+    allowlisted = (
+        (ioc.type == IOCType.IP and validators.is_allowlisted_ip(ioc.value))
+        or (ioc.type == IOCType.DOMAIN and validators.is_allowlisted_domain(ioc.value))
+    )
+    if allowlisted and score > config.ALLOWLIST_SCORE_CAP:
+        adjustments.append({
+            "rule": "allowlist_infrastructure",
+            "before": round(score, 2),
+            "after": float(config.ALLOWLIST_SCORE_CAP),
+            "reason": (
+                "Infrastructure publique connue (resolveur, CDN ou fournisseur "
+                "majeur) : score plafonne."
+            ),
+        })
+        score = float(config.ALLOWLIST_SCORE_CAP)
+
+    # 4b. Correctif GreyNoise.
+    #     Applique en ajustement additif et non comme poids negatif : un
+    #     poids negatif rendrait le denominateur instable et le score non
+    #     borne. Voir la note dans config.GREYNOISE_BENIGN_ADJUSTMENT.
+    gn = _greynoise_benign(results)
+    if gn is not None and score > 0:
+        before = score
+        score = max(0.0, score + config.GREYNOISE_BENIGN_ADJUSTMENT)
+        adjustments.append({
+            "rule": "greynoise_benign_mass_scanner",
+            "before": round(before, 2),
+            "after": round(score, 2),
+            "delta": config.GREYNOISE_BENIGN_ADJUSTMENT,
+            "reason": (
+                "GreyNoise classe cette adresse en balayage Internet de masse : "
+                "elle scanne tout le monde sans cibler l'organisation."
+            ),
+        })
+
+    # 4c. Plancher des sources probantes.
+    #     Une liste curee qui identifie formellement une menace active ne
+    #     doit pas voir son verdict dilue par des sources qui ignorent
+    #     simplement l'indicateur. La liste blanche (4a) reste prioritaire :
+    #     si l'adresse est une infrastructure publique connue, le plafond
+    #     l'emporte sur ce plancher.
+    if (authoritative_hit is not None and not allowlisted
+            and score < config.AUTHORITATIVE_SCORE_FLOOR):
+        before = score
+        score = float(config.AUTHORITATIVE_SCORE_FLOOR)
+        adjustments.append({
+            "rule": "authoritative_source_floor",
+            "before": round(before, 2),
+            "after": score,
+            "source": authoritative_hit.source,
+            "reason": (
+                f"{authoritative_hit.source} identifie formellement cette menace "
+                "(liste curee, verification manuelle, faux positifs rares). "
+                "Le verdict ne se dilue pas dans le silence des autres sources."
+            ),
+        })
+
+    # 4d. Bornage
+    score = max(0.0, min(100.0, score))
+
+    # ---- Confiance ---------------------------------------------------
+    attempted = [r for r in results if r.status != Status.BLOCKED]
+    total_weight = sum(float(r.weight) for r in attempted) or denominator
+    coverage = min(1.0, denominator / total_weight)
+
+    verdict_malicious = score >= 50.0
+    agreeing = sum(1 for r in responding if r.malicious == verdict_malicious)
+    concordance = agreeing / len(responding)
+
+    # Ampleur du faisceau. Un score de 85 fonde sur une seule source n'a pas
+    # la valeur d'un score de 85 confirme par six sources concordantes, meme
+    # si la couverture ponderee et la concordance sont formellement de 1,0.
+    # Ce facteur traduit cette difference dans le chiffre publie.
+    breadth = min(1.0, len(responding) / float(config.EARLY_STOP_MIN_SOURCES))
+
+    analysis.score = score
+    analysis.confidence = round(coverage * concordance * breadth, 4)
+    analysis.band, analysis.recommended_action = config.band_for_score(score)
+    analysis.adjustments = adjustments
+
+    # ---- Tracabilite (REQ-S-08) --------------------------------------
+    analysis.results = list(results)
+    analysis.mitre_techniques = _collect_mitre(results)
+    analysis.__dict__["_computation"] = {
+        "formula": "100 * sum(wi*si*fi) / sum(wi), sur les sources ayant repondu",
+        "numerator": round(numerator, 4),
+        "denominator": round(denominator, 4),
+        "raw_score": round(raw_score, 2),
+        "final_score": round(score, 2),
+        "half_life_days": half_life,
+        "contributions": contributions,
+        "coverage": round(coverage, 4),
+        "concordance": round(concordance, 4),
+        "breadth": round(breadth, 4),
+        "sources_responding": len(responding),
+        "sources_attempted": len(attempted),
+    }
+    return analysis
+
+
+# Un identifiant de TECHNIQUE s'ecrit T1071, une sous-technique
+# T1071.001. TA0011 est une TACTIQUE — un objectif, pas un procede : elle
+# n'a pas de fiche de technique et n'a rien a faire dans cette liste.
+# Certaines sources melangent les deux ; le filtre est donc pose ici,
+# au point de rassemblement, plutot que dans chaque connecteur.
+_RE_TECHNIQUE_VALIDE = re.compile(r"^T\d{4}(?:\.\d{3})?$")
+
+
+def _collect_mitre(results: list[SourceResult]) -> list[dict]:
+    """Rassemble les techniques MITRE, en conservant leur source.
+
+    Regle absolue : toute technique affichee porte la source qui l'a
+    fournie. Aucune technique deduite par un modele de langage n'est
+    presentee — un rattachement invente est pire qu'un rattachement
+    absent, car il oriente l'analyste vers une fausse piste.
+    """
+    seen: dict[str, dict] = {}
+    for r in results:
+        for tid in r.mitre:
+            tid = str(tid).strip().upper()
+            if not _RE_TECHNIQUE_VALIDE.match(tid):
+                continue
+            if tid not in seen:
+                seen[tid] = {"id": tid, "sources": [], "name": "", "tactic": ""}
+            if r.source not in seen[tid]["sources"]:
+                seen[tid]["sources"].append(r.source)
+    return sorted(seen.values(), key=lambda t: t["id"])
+
+
+def explain(analysis: Analysis) -> str:
+    """Restitution textuelle du calcul, lisible par un humain.
+
+    Sert a la fois au rapport et a la soutenance : le jury doit pouvoir
+    refaire le calcul a la main.
+    """
+    comp = analysis.__dict__.get("_computation")
+    if not comp:
+        return "Aucun calcul disponible : aucune source n'a repondu."
+
+    lines = [
+        f"IOC        : {analysis.ioc.value}  [{analysis.ioc.type.value}]",
+        f"Classement : {analysis.band}  —  score {analysis.score:.1f}/100, "
+        f"confiance {analysis.confidence:.0%}",
+        "",
+        f"Formule    : {comp['formula']}",
+        f"Demi-vie   : {comp['half_life_days']:.0f} jours",
+        "",
+        "Contributions source par source :",
+        f"  {'source':<22} {'poids':>6} {'score':>7} {'fraich.':>8} {'points':>9}",
+    ]
+    for c in sorted(comp["contributions"],
+                    key=lambda x: x["contribution_points"], reverse=True):
+        lines.append(
+            f"  {c['source']:<22} {c['weight']:>6.0f} {c['normalized_score']:>7.3f} "
+            f"{c['freshness']:>8.3f} {c['contribution_points']:>9.2f}"
+        )
+    lines += [
+        "",
+        f"  Numerateur   = {comp['numerator']:.4f}",
+        f"  Denominateur = {comp['denominator']:.4f}  (somme des poids ayant repondu)",
+        f"  Score brut   = 100 x {comp['numerator']:.4f} / {comp['denominator']:.4f} "
+        f"= {comp['raw_score']:.2f}",
+    ]
+    for adj in analysis.adjustments:
+        lines.append(
+            f"  Correction   : {adj['rule']} — {adj['before']:.2f} -> {adj['after']:.2f}"
+        )
+    lines += [
+        f"  Score final  = {comp['final_score']:.2f}",
+        "",
+        f"  Couverture   = {comp['coverage']:.3f}  "
+        f"({comp['sources_responding']}/{comp['sources_attempted']} sources)",
+        f"  Concordance  = {comp['concordance']:.3f}",
+        f"  Ampleur      = {comp.get('breadth', 1.0):.3f}",
+        f"  Confiance    = couverture x concordance x ampleur "
+        f"= {analysis.confidence:.3f}",
+    ]
+    if analysis.degraded_notice:
+        lines += ["", f"  ATTENTION : {analysis.degraded_notice}"]
+    return "\n".join(lines)
