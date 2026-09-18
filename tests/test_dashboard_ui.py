@@ -120,3 +120,63 @@ def test_aucun_recalcul_de_score_cote_client(app_js):
     # L'easing de la jauge est le seul cas legitime, et il est commente.
     restants = [(n, l) for n, l in suspects if "sortie cubique" not in l]
     assert not restants, f"calcul de score cote client : {restants}"
+
+
+# =====================================================================
+# Vue En masse : tri et filtre
+# =====================================================================
+def test_colonnes_triables_declarees(app_js):
+    """Quatre colonnes triables, le score numeriquement."""
+    for cle in ("ioc", "type", "score", "band"):
+        assert f'data-tri="{cle}"' in app_js, f"colonne {cle} non triable"
+    assert 'data-tri="score" data-num="1"' in app_js, \
+        "le score doit etre trie comme un nombre, pas comme du texte"
+
+
+def test_tri_lit_les_donnees_pas_le_texte_affiche(app_js):
+    """Le libelle d'une bande depend de la langue : trier dessus
+    donnerait un ordre different en anglais et en francais."""
+    bloc = app_js.split("function brancherTableau")[1].split("\n  }")[0]
+    assert "dataset[cle]" in bloc, "le tri doit lire les attributs data-*"
+    assert "textContent" not in bloc.split("function trier")[1].split("}")[0], \
+        "le tri ne doit jamais lire le texte rendu"
+
+
+def test_filtre_couvre_indicateur_type_et_preuve(app_js):
+    """Chercher « phishing » doit trouver la ligne par sa preuve."""
+    assert "data-cherche=" in app_js
+    ligne = [l for l in app_js.splitlines() if "data-cherche=" in l][0]
+    for champ in ("r.ioc", "r.type", "top_evidence"):
+        assert champ in ligne, f"{champ} absent de l'index de recherche"
+
+
+def test_filtres_de_bande_limites_aux_bandes_presentes(app_js):
+    """Proposer « malveillant confirme » sur un lot qui n'en contient
+    aucun serait un bouton qui ne fait rien."""
+    assert "const presentes" in app_js
+    bloc = app_js.split("const presentes")[1].split("html +=")[0]
+    assert "indexOf(r.band)" in bloc
+
+
+def test_tri_et_filtre_ne_rappellent_jamais_le_serveur(app_js):
+    """Tout se fait sur le DOM en place : un lot de 200 indicateurs ne
+    doit pas etre reanalyse parce qu'on clique sur une colonne."""
+    bloc = app_js.split("function brancherTableau")[1].split("\n  }\n")[0]
+    for interdit in ("appel(", "fetch(", "requestSubmit"):
+        assert interdit not in bloc, \
+            f"le tri/filtre declenche {interdit} — il doit rester local"
+
+
+def test_liens_profonds_ioc_et_liste(app_js):
+    """Un analyste partage le lot qu'il vient de traiter, pas sa recette."""
+    assert 'params.get("ioc")' in app_js
+    assert 'params.get("list")' in app_js
+
+
+def test_libelles_de_filtre_traduits():
+    src = (STATIQUE / "i18n.js").read_text(encoding="utf-8")
+    debut_fr = src.index("\n    fr: {")
+    en, fr = src[:debut_fr], src[debut_fr:]
+    for cle in ("bu.filter", "bu.allBands", "bu.shownAll", "bu.shownSome"):
+        assert en.count(f'"{cle}":') == 1, f"{cle} : EN manquante ou dupliquee"
+        assert fr.count(f'"{cle}":') == 1, f"{cle} : FR manquante ou dupliquee"

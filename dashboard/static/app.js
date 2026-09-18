@@ -569,11 +569,47 @@
           <div class="part" style="--teinte:#a855f7"><b>${data.duration_s}s</b><span>${T("bu.duration")}</span></div>
           <div class="part" style="--teinte:#00e5a0"><b>${data.rows_read}</b><span>${T("bu.rowsRead")}</span></div>
         </div>`;
+        // Bandes reellement presentes dans ce lot : proposer un filtre
+        // « malveillant confirme » sur un lot qui n'en contient aucun
+        // serait un bouton qui ne fait rien.
+        const presentes = [];
+        (data.results || []).forEach(r => {
+          if (presentes.indexOf(r.band) === -1) presentes.push(r.band);
+        });
+        presentes.sort((x, y) => Object.keys(TEINTES).indexOf(y)
+                               - Object.keys(TEINTES).indexOf(x));
+
         html += `<div class="bloc"><h3>${T("bu.results")}</h3>
-          <table class="table-session"><thead><tr><th>${T("bu.indicator")}</th><th>${T("v.type")}</th><th>${T("bu.score")}</th><th>${T("bu.band")}</th><th>${T("bu.evidence")}</th></tr></thead><tbody>`;
+          <div class="outils-table">
+            <input type="search" class="filtre-table" id="filtre-masse"
+                   spellcheck="false" placeholder="${esc(T("bu.filter"))}"
+                   aria-label="${esc(T("bu.filter"))}">
+            <div class="filtres-bande" id="bandes-masse">
+              <button type="button" class="f-bande actif" data-bande="">${T("bu.allBands")}</button>`;
+        presentes.forEach(nom => {
+          const b = bande(nom);
+          html += `<button type="button" class="f-bande" data-bande="${esc(nom)}"
+                     style="--teinte:${b.c}">${esc(b.t)}</button>`;
+        });
+        html += `</div>
+            <span class="compte-table" id="compte-masse"></span>
+          </div>
+          <table class="table-session triable" id="table-masse">
+            <thead><tr>
+              <th data-tri="ioc">${T("bu.indicator")}</th>
+              <th data-tri="type">${T("v.type")}</th>
+              <th data-tri="score" data-num="1" class="trie-desc">${T("bu.score")}</th>
+              <th data-tri="band">${T("bu.band")}</th>
+              <th>${T("bu.evidence")}</th>
+            </tr></thead><tbody>`;
         (data.results || []).forEach(r => {
           const b = bande(r.band);
-          html += `<tr><td class="mono">${esc(r.ioc)}</td><td>${esc(r.type)}</td>
+          // Les valeurs de tri et de filtre voyagent avec la ligne : le
+          // tri ne relit jamais le texte affiche, qui depend de la langue.
+          html += `<tr data-ioc="${esc(r.ioc)}" data-type="${esc(r.type)}"
+              data-score="${r.score}" data-band="${esc(r.band)}"
+              data-cherche="${esc((r.ioc + " " + r.type + " " + b.t + " " + (r.top_evidence || "")).toLowerCase())}">
+            <td class="mono">${esc(r.ioc)}</td><td>${esc(r.type)}</td>
             <td><span class="pastille-score" style="color:${b.c}"><i></i>${r.score}</span></td>
             <td style="color:${b.c}">${b.t}</td>
             <td style="font-size:12px;color:var(--encre-2)">${esc((r.top_evidence || "").slice(0, 80))}</td></tr>`;
@@ -600,7 +636,75 @@
           html += "</div>";
         }
         zone.innerHTML = html;
+        brancherTableau(zone);
       }
+  }
+
+  // ------------------------------------------------------------------
+  // Tri et filtre d'un tableau deja rendu
+  // ------------------------------------------------------------------
+  // Tout se passe sur le DOM en place : aucun rappel serveur, aucune
+  // reanalyse, et aucun recalcul. Les scores restent ceux du moteur ;
+  // on ne fait que decider de l'ordre et de ce qui est masque.
+  function brancherTableau(zone) {
+    const table = $("#table-masse", zone);
+    if (!table) return;
+    const corps = $("tbody", table);
+    const compte = $("#compte-masse", zone);
+    const saisie = $("#filtre-masse", zone);
+    let bandeActive = "";
+
+    function lignes() { return $$("tr", corps); }
+
+    function appliquer() {
+      const q = (saisie.value || "").trim().toLowerCase();
+      let visibles = 0;
+      lignes().forEach(tr => {
+        const okTexte = !q || (tr.dataset.cherche || "").indexOf(q) !== -1;
+        const okBande = !bandeActive || tr.dataset.band === bandeActive;
+        const montre = okTexte && okBande;
+        tr.hidden = !montre;
+        if (montre) visibles++;
+      });
+      const total = lignes().length;
+      compte.textContent = visibles === total
+        ? T("bu.shownAll", { n: total })
+        : T("bu.shownSome", { n: visibles, t: total });
+      compte.classList.toggle("filtre-actif", visibles !== total);
+    }
+
+    function trier(cle, numerique, croissant) {
+      const rangs = lignes().sort((a, b) => {
+        const x = a.dataset[cle], y = b.dataset[cle];
+        const d = numerique ? parseFloat(x) - parseFloat(y)
+                            : String(x).localeCompare(String(y));
+        return croissant ? d : -d;
+      });
+      // Reinsere dans le nouvel ordre : le navigateur deplace les noeuds
+      // existants, il ne les reconstruit pas.
+      rangs.forEach(tr => corps.appendChild(tr));
+    }
+
+    $$("th[data-tri]", table).forEach(th => {
+      th.addEventListener("click", () => {
+        const croissant = !th.classList.contains("trie-asc");
+        $$("th[data-tri]", table).forEach(o =>
+          o.classList.remove("trie-asc", "trie-desc"));
+        th.classList.add(croissant ? "trie-asc" : "trie-desc");
+        th.setAttribute("aria-sort", croissant ? "ascending" : "descending");
+        trier(th.dataset.tri, th.dataset.num === "1", croissant);
+      });
+    });
+
+    saisie.addEventListener("input", appliquer);
+    $$(".f-bande", zone).forEach(b => b.addEventListener("click", () => {
+      $$(".f-bande", zone).forEach(o => o.classList.remove("actif"));
+      b.classList.add("actif");
+      bandeActive = b.dataset.bande;
+      appliquer();
+    }));
+
+    appliquer();
   }
 
   // ------------------------------------------------------------------
@@ -913,6 +1017,17 @@
     // colle ce lien dans un ticket : le destinataire arrive sur le
     // resultat, pas sur un champ vide a re-remplir.
     const params = new URLSearchParams(location.search);
+
+    // ?list=a,b,c lance un lot a l'ouverture — symetrique de ?ioc=. Un
+    // analyste partage le lot qu'il vient de traiter, pas sa recette.
+    const liste = (params.get("list") || "").trim();
+    if (liste) {
+      montre("masse", true);
+      $("#liste-iocs").value = liste.replace(/[,;|]+/g, String.fromCharCode(10));
+      $("#liste-iocs").dispatchEvent(new Event("input"));
+      $("#form-liste").requestSubmit();
+    }
+
     const demande = (params.get("ioc") || "").trim();
     if (demande) {
       const tlp = (params.get("tlp") || "CLEAR").toUpperCase();

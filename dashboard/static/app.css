@@ -739,6 +739,53 @@ a.tech-id:hover{background:rgba(168,85,247,.24)}
    defaut — fond clair, bordures systeme — au milieu d'un theme sombre.
    ==================================================================== */
 
+/* ================= TRI ET FILTRE DE TABLEAU ======================== */
+/* Un lot de 200 lignes triees une fois pour toutes est illisible : pour
+   savoir « lesquels sont des domaines deja malveillants », il fallait
+   lire les 200. Tout se fait ici sur le DOM en place. */
+.outils-table{
+  display:flex; align-items:center; gap:12px; flex-wrap:wrap;
+  margin:0 0 14px;
+}
+.filtre-table{
+  flex:1 1 240px; min-width:0;
+  padding:8px 12px; border-radius:var(--r-s);
+  background:rgba(10,14,26,.6); border:1px solid var(--trait-neutre);
+  color:var(--encre); font-family:var(--ui); font-size:13px;
+}
+.filtre-table::placeholder{color:var(--encre-3)}
+.filtre-table:focus{outline:none; border-color:var(--trait-fort); box-shadow:var(--lueur)}
+
+.filtres-bande{display:flex; gap:6px; flex-wrap:wrap}
+.f-bande{
+  padding:5px 11px; border-radius:999px; cursor:pointer;
+  background:transparent; border:1px solid var(--trait-neutre);
+  color:var(--encre-3); font-family:var(--ui); font-size:12px;
+  transition:border-color .16s, color .16s, background .16s;
+}
+.f-bande:hover{color:var(--encre-2); border-color:var(--trait-fort)}
+/* Le filtre actif prend la couleur de la bande qu'il isole : on voit ce
+   qu'on regarde sans relire le libelle. */
+.f-bande.actif{
+  color:var(--teinte, var(--cyan)); border-color:var(--teinte, var(--cyan));
+  background:color-mix(in srgb, var(--teinte, #00d4ff) 12%, transparent);
+}
+.compte-table{
+  font-family:var(--mono); font-size:11.5px; color:var(--encre-3);
+  margin-left:auto; white-space:nowrap;
+}
+.compte-table.filtre-actif{color:var(--cyan)}
+
+/* En-tetes triables : le curseur et la fleche disent ce qui est cliquable
+   et dans quel sens on est trie. */
+.table-session.triable th[data-tri]{cursor:pointer; user-select:none; position:relative}
+.table-session.triable th[data-tri]:hover{color:var(--encre)}
+.table-session.triable th[data-tri]::after{
+  content:"95"; margin-left:6px; opacity:.28; font-size:10px;
+}
+.table-session.triable th.trie-asc::after{content:"91"; opacity:1; color:var(--cyan)}
+.table-session.triable th.trie-desc::after{content:"93"; opacity:1; color:var(--cyan)}
+
 /* ================= CARTE CONTEXTE ================================== */
 /* Information secondaire, assumee comme telle : fond plus sombre, texte
    en retrait. Elle situe l'indicateur, elle ne participe pas au verdict
