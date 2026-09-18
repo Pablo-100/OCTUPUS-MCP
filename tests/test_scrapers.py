@@ -548,3 +548,75 @@ def test_un_connecteur_desactive_declare_quand_meme_sa_fiche():
     assert TalosConnector.enabled is False
     assert TalosConnector.weight == config.SOURCE_WEIGHTS["talos"]
     assert TalosConnector.rate_limit.min_interval_s >= 2.0
+
+
+# =====================================================================
+# « Redessinee » n'est pas « injoignable »
+# =====================================================================
+# Les deux retombaient sur UNAVAILABLE avec le meme message. Ce sont
+# pourtant deux incidents opposes : un site en panne repassera tout seul,
+# un connecteur dont la page a change restera casse jusqu'a ce que
+# quelqu'un y aille. Les confondre laisse un scraper mort passer pour une
+# panne passagere pendant des mois.
+def _fetch_avec(monkeypatch, sans_cache, reponse, Classe=None):
+    import core.http_client as hc
+    from tools.scrapers.joesandbox import JoeSandboxConnector
+
+    Classe = Classe or JoeSandboxConnector
+
+    async def _reponse(*a, **k):
+        return reponse
+
+    monkeypatch.setattr(hc.client, "get", _reponse)
+    monkeypatch.setattr(hc.client, "post", _reponse)
+    monkeypatch.setattr(hc, "check_robots", lambda *a, **k: _vrai())
+
+    connecteur = Classe()
+    return asyncio.run(connecteur.fetch(
+        IOC(value="e" * 64, type=IOCType.HASH_SHA256)))
+
+
+def test_site_en_panne_classe_injoignable(monkeypatch, sans_cache):
+    r = _fetch_avec(monkeypatch, sans_cache,
+                    HTTPResult(ok=False, status=503, error="Service Unavailable"))
+    assert r.status == Status.UNAVAILABLE
+    assert r.data.get("failure_kind") == "unreachable"
+    assert "injoignable" in (r.error or "").lower()
+
+
+def test_page_meconnaissable_classe_redessinee(monkeypatch, sans_cache):
+    """Le site a REPONDU : ce n'est pas le reseau, c'est notre lecture."""
+    page = ('<html><body><div>Rapport ' + "e" * 64
+            + ' \u2014 nouvelle maquette</div></body></html>')
+    r = _fetch_avec(monkeypatch, sans_cache,
+                    HTTPResult(ok=True, status=200, text=page))
+    assert r.status == Status.UNAVAILABLE
+    assert r.data.get("failure_kind") == "layout_changed"
+    erreur = (r.error or "").lower()
+    assert "redessine" in erreur, "le message doit nommer la cause probable"
+    assert "repris" in erreur, "et dire que le connecteur demande une reprise"
+
+
+def test_corps_vide_malgre_200_est_une_page_illisible(monkeypatch, sans_cache):
+    """Un HTTP 200 sans contenu n'est pas une panne reseau."""
+    r = _fetch_avec(monkeypatch, sans_cache,
+                    HTTPResult(ok=True, status=200, text=""))
+    assert r.data.get("failure_kind") == "layout_changed"
+
+
+def test_la_nature_de_panne_ne_change_aucun_score(monkeypatch, sans_cache):
+    """Dans les deux cas la source n'a pas de verdict : elle ne pese pas.
+
+    La distinction sert a savoir qui doit agir, pas a modifier un calcul.
+    """
+    # Attention au cas de test : une page qui ne contient PAS l'empreinte
+    # signifie legitimement « aucun rapport public », ce qui est une
+    # reponse. Le cas « redessinee » est une page qui contient bien
+    # l'empreinte mais plus ce que le scraper sait y lire.
+    page_redessinee = ("<html><body>Rapport " + "e" * 64
+                       + " — nouvelle maquette</body></html>")
+    for reponse in (HTTPResult(ok=False, status=503, error="panne"),
+                    HTTPResult(ok=True, status=200, text=page_redessinee)):
+        r = _fetch_avec(monkeypatch, sans_cache, reponse)
+        assert r.responded is False
+        assert r.score == 0.0

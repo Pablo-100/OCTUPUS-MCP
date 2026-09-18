@@ -36,6 +36,11 @@ log = logging.getLogger("threat_intel.scraper")
 
 _ROBOTS_CACHE: dict[str, bool] = {}
 
+# Prefixes internes : ils qualifient l'erreur entre _get_html et
+# partial(), et n'apparaissent jamais dans un message affiche.
+INJOIGNABLE = "\x00injoignable\x00"
+REDESSINEE = "\x00redessinee\x00"
+
 
 class ScraperConnector(Connector):
     """Source consultee par analyse de page, faute d'API officielle."""
@@ -54,9 +59,14 @@ class ScraperConnector(Connector):
 
     async def _get_html(self, url: str, path: str, gate: TLPGate | None,
                         *, params=None) -> tuple[str | None, str | None]:
-        """Recupere une page. Retourne (html, erreur) — ne leve jamais."""
+        """Recupere une page. Retourne (html, erreur) — ne leve jamais.
+
+        L'erreur retournee est prefixee par sa NATURE, que `partial()`
+        relit pour classer l'incident. Une page servie mais illisible et
+        un site en panne demandent deux actions differentes.
+        """
         if not await self._allowed(path):
-            return None, f"robots.txt de {self.domain} interdit {path}."
+            return None, f"{INJOIGNABLE}robots.txt de {self.domain} interdit {path}."
 
         res = await client.get(
             url, source=self.name, level=self.level, gate=gate,
@@ -67,9 +77,11 @@ class ScraperConnector(Connector):
             },
         )
         if not res.ok:
-            return None, res.error or f"{self.name} injoignable."
+            return None, f"{INJOIGNABLE}{res.error or 'site injoignable'}"
         if not res.text:
-            return None, f"{self.name} : reponse vide."
+            # Le site a repondu 200 avec un corps vide : ce n'est pas une
+            # panne reseau, c'est une reponse qu'on ne sait pas lire.
+            return None, f"{REDESSINEE}reponse vide malgre un HTTP 200"
         return res.text, None
 
     @staticmethod
@@ -94,9 +106,40 @@ class ScraperConnector(Connector):
         return None
 
     def partial(self, reason: str) -> SourceResult:
-        """Resultat partiel : la source n'a pas pu etre lue, sans drame."""
-        log.info("%s : lecture partielle — %s", self.name, reason)
-        return self.down(f"Lecture partielle : {reason}")
+        """La source n'a pas pu etre lue. Classe l'incident, sans drame.
+
+        Deux natures, deux consequences :
+
+          injoignable — site en panne, robots.txt, reseau coupe. Rien a
+            faire : ca repassera tout seul.
+          redessinee  — le site a REPONDU mais sa page ne ressemble plus
+            a ce que ce scraper sait lire. Le connecteur est casse et le
+            restera : quelqu'un doit y aller.
+
+        Aucun score ne change : dans les deux cas la source n'a pas de
+        verdict. Ce qui change, c'est qui doit agir.
+        """
+        if reason.startswith(INJOIGNABLE):
+            nature, detail = "unreachable", reason[len(INJOIGNABLE):]
+            message = f"Source injoignable : {detail}"
+        else:
+            nature = "layout_changed"
+            detail = reason[len(REDESSINEE):] if reason.startswith(REDESSINEE) else reason
+            message = (f"Page servie mais illisible ({detail}) — "
+                       f"{self.domain} a vraisemblablement ete redessine, "
+                       f"ce connecteur doit etre repris.")
+            log.warning("%s : page non reconnue — %s. Connecteur a reprendre.",
+                        self.name, detail)
+
+        if nature == "unreachable":
+            log.info("%s : injoignable — %s", self.name, detail)
+
+        resultat = self.down(message)
+        # La nature voyage avec le resultat : le tableau de bord et
+        # l'autodiagnostic la lisent pour distinguer une panne passagere
+        # d'un connecteur a reparer.
+        resultat.data["failure_kind"] = nature
+        return resultat
 
     @abstractmethod
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:

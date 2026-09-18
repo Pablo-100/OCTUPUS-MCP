@@ -108,8 +108,19 @@
   }
 
   function source(s, denominateur) {
-    const etatC = TEINTE_ETAT[s.status] || "#60738f";
-    const etatTxt = TEINTE_ETAT[s.status] ? t("st." + s.status) : s.status;
+    let etatC = TEINTE_ETAT[s.status] || "#60738f";
+    let etatTxt = TEINTE_ETAT[s.status] ? t("st." + s.status) : s.status;
+
+    // Une panne passagere et un connecteur casse tombent tous deux en
+    // « unavailable », mais n'appellent pas la meme action : la premiere
+    // se resout seule, la seconde demande une reprise du code.
+    const nature = (s.data || {}).failure_kind;
+    if (nature === "layout_changed") {
+      etatTxt = t("st.layout_changed");
+      etatC = "#ffb800";           // ambre : anomalie a traiter
+    } else if (nature === "unreachable") {
+      etatTxt = t("st.unreachable");
+    }
     const c = s.normalized_score >= 0.5 ? "#ff4757"
             : s.normalized_score > 0 ? "#ffb800" : "#00e5a0";
     const actif = s.status === "ok" || s.status === "not_found";
