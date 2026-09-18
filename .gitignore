@@ -10,6 +10,8 @@ data/
 
 # ---- Cache chiffre + journaux ----
 cache/*.db
+cache/*.db-wal
+cache/*.db-shm
 cache/*.db-journal
 cache/*.sqlite
 logs/
