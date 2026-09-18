@@ -245,3 +245,39 @@ def test_libelles_fraicheur_traduits():
                 "fr.type.ip", "fr.type.sha256"):
         assert en.count(f'"{cle}":') == 1, f"{cle} : EN manquante ou dupliquee"
         assert fr.count(f'"{cle}":') == 1, f"{cle} : FR manquante ou dupliquee"
+
+
+# =====================================================================
+# Hygiene des assets
+# =====================================================================
+def test_une_seule_source_par_type_de_favicon():
+    """Trois declarations concurrentes laissaient le navigateur choisir.
+
+    Le resultat variait d'un navigateur a l'autre, ce qui est exactement
+    ce qu'une icone de marque ne doit pas faire.
+    """
+    page = (STATIQUE / "index.html").read_text(encoding="utf-8")
+    declarations = re.findall(r'<link rel="icon"[^>]*>', page)
+    types = [re.search(r'type="([^"]+)"', d) for d in declarations]
+    types = [m.group(1) for m in types if m]
+    assert len(types) == len(set(types)), \
+        f"plusieurs favicons du meme type : {declarations}"
+
+
+def test_aucun_asset_reference_est_absent():
+    """Un asset declare mais absent produit un 404 silencieux."""
+    page = (STATIQUE / "index.html").read_text(encoding="utf-8")
+    for ref in set(re.findall(r'(?:href|src)="/static/([^"?]+)"', page)):
+        assert (STATIQUE / ref).exists(), f"{ref} est reference mais absent"
+
+
+def test_aucun_asset_present_est_orphelin():
+    """Un fichier que rien ne reference finit par mentir sur son role."""
+    page = (STATIQUE / "index.html").read_text(encoding="utf-8")
+    css = (STATIQUE / "app.css").read_text(encoding="utf-8")
+    references = set(re.findall(r'(?:href|src)="/static/([^"?]+)"', page))
+    references |= set(re.findall(r'url\(["\']?([^"\')]+)', css))
+
+    orphelins = [f.name for f in STATIQUE.iterdir()
+                 if f.suffix in {".png", ".svg"} and f.name not in references]
+    assert not orphelins, f"assets orphelins : {orphelins}"

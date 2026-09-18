@@ -111,8 +111,8 @@ AbuseIPDB, OTX, GreyNoise et Shodan.
 python scripts/demo.py --inventory     # sources détectées et configurées
 python scripts/demo.py --self-test     # jeu de référence known-bad / known-good
 python scripts/demo.py 8.8.8.8         # analyse complète en terminal
-python -m pytest -q                    # 396 tests
-python -m pytest -q -m "not network"   # 388, strictement hors ligne
+python -m pytest -q                    # 443 tests
+python -m pytest -q -m "not network"   # 435, strictement hors ligne
 ```
 
 ---
@@ -357,7 +357,7 @@ tools/
 cache/database.py         SQLite chiffré                   REQ-S-07
 scripts/bootstrap.py      téléchargement des feeds
 scripts/demo.py           démonstration hors MCP
-tests/                    396 tests (388 hors ligne)
+tests/                    443 tests (435 hors ligne)
 image/
   octupus.png             logo source
   octupus-mark.png        logo détouré, en-tête du PDF
@@ -447,13 +447,13 @@ Thème sombre unique, assumé : un analyste travaille en salle sombre.
 ## Tests
 
 ```bash
-python -m pytest -q                      # 396 tests
-python -m pytest -q -m "not network"     # 388, strictement hors ligne
+python -m pytest -q                      # 443 tests
+python -m pytest -q -m "not network"     # 435, strictement hors ligne
 python -m pytest tests/test_ssrf.py -v   # garde SSRF
 python -m pytest tests/test_tlp.py -v    # cloisonnement
 ```
 
-**388 des 396 tests s'exécutent strictement hors ligne** — vérifié en
+**435 des 443 tests s'exécutent strictement hors ligne** — vérifié en
 instrumentant `socket.connect` : zéro connexion sortante, 1,3 seconde. Les 8
 restants (`tests/test_mcp_protocol.py`) lancent `server.py` en sous-processus
 et interrogent réellement les sources ; ils sont marqués `network` et
@@ -534,5 +534,9 @@ de l'ensemble des clés à la soutenance.
   par Git, pas d'un attaquant ayant accès au système de fichiers. Le stockage
   dans le trousseau système (`keyring`) est la parade, activée pour la clé de
   chiffrement du cache.
-- Pas d'analyse dynamique, pas de rétro-ingénierie, pas d'interface web, pas de
-  réponse à incident automatisée : la solution *informe*, elle n'*agit* pas.
+- Pas d'analyse dynamique, pas de rétro-ingénierie, pas de réponse à incident
+  automatisée : la solution *informe*, elle n'*agit* pas.
+- L'interface web figurait dans les exclusions du cahier des charges (§ 3.4).
+  Elle a été ajoutée à la demande, et ce README la documente plus haut : la
+  ligne qui l'excluait encore ici a donc été retirée. Le rapport de soutenance
+  doit refléter ce périmètre élargi.
