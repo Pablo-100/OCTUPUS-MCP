@@ -63,6 +63,12 @@ def _remember(items: list[Analysis]) -> None:
     _SESSION.extend(items)
     if len(_SESSION) > _SESSION_MAX:
         del _SESSION[: len(_SESSION) - _SESSION_MAX]
+    # La session vit en memoire et disparait au redemarrage. Le journal
+    # quotidien, lui, survit — c'est ce qui rend possible un rapport de
+    # fin de journee. Il n'echoue jamais : un registre indisponible ne
+    # doit pas faire perdre une analyse.
+    from core import journal
+    journal.enregistrer(items)
 
 
 _TLP_SCHEMA = {
@@ -811,6 +817,18 @@ def _startup_maintenance() -> None:
                 )
     except Exception as exc:
         log.warning("Purge du cache impossible : %s", type(exc).__name__)
+
+    # Le journal quotidien contient des indicateurs en clair : il suit la
+    # MEME retention que le cache, et pour la meme raison — une adresse IP
+    # est une donnee a caractere personnel au sens du RGPD.
+    try:
+        from core import journal
+        efface = journal.purger()
+        if efface:
+            log.info("Purge du journal : %d fichier(s) au-dela de %d jours.",
+                     efface, config.CACHE_RETENTION_DAYS)
+    except Exception as exc:
+        log.warning("Purge du journal impossible : %s", type(exc).__name__)
 
 
 def main() -> None:

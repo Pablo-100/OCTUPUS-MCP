@@ -364,6 +364,21 @@
         <p class="rien">${esc(d.narrative.note)}</p></div>`;
     }
 
+    // Exporter CETTE analyse : un analyste qui transmet un verdict a un
+    // collegue ne doit pas avoir a envoyer les quarante autres, dont
+    // certains ne regardent pas son destinataire.
+    html += `<div class="bloc pleine export-analyse">
+      <h3>${T("ex.thisAnalysis")}</h3>
+      <div class="groupe-export">
+        <button class="bouton-secondaire" type="button"
+                data-export-ioc="pdf" data-ioc="${esc(v.ioc)}">${T("ex.asPdf")}</button>
+        <button class="bouton-fantome" type="button"
+                data-export-ioc="json" data-ioc="${esc(v.ioc)}">${T("ex.asJson")}</button>
+        <button class="bouton-fantome" type="button"
+                data-copier-lien="${esc(v.ioc)}">${T("ex.copyLink")}</button>
+      </div>
+    </div>`;
+
     return { html, id, score: v.score, couleur: b.c };
   }
 
@@ -497,12 +512,24 @@
     const flux = new EventSource(url);
     let abouti = false;
 
-    function ligne(nom) {
-      let el = $('[data-src="' + CSS.escape(nom) + '"]', lignes);
+    // Deux connecteurs peuvent porter le MEME nom a des niveaux
+    // differents : urlhaus existe en feed local ET en API. Les indexer
+    // par nom seul les superposait, et le verdict de l'un effacait
+    // l'autre — une source disparaissait purement de l'ecran.
+    const cle = (nom, niveau) => nom + "@" + (niveau || "");
+
+    function ligne(nom, niveau) {
+      const id = cle(nom, niveau);
+      let el = $('[data-src="' + CSS.escape(id) + '"]', lignes);
+      if (!el) {
+        // Repli : un evenement « source » sans niveau doit retrouver la
+        // ligne creee par le plan, sinon il en creerait une seconde.
+        el = $('[data-src^="' + CSS.escape(nom + "@") + '"]:not(.fini)', lignes);
+      }
       if (!el) {
         el = document.createElement("div");
         el.className = "suivi-ligne attente";
-        el.dataset.src = nom;
+        el.dataset.src = id;
         el.innerHTML = `<span class="puce"></span>
           <span class="src-nom">${esc(nom)}</span>
           <span class="suivi-niveau mono"></span>
@@ -522,19 +549,19 @@
         // Toutes les sources apparaissent d'emblee, en attente : on voit
         // le plan complet avant la premiere reponse.
         (e.sources || []).forEach(s => {
-          const el = ligne(s.source);
+          const el = ligne(s.source, s.level);
           $(".suivi-niveau", el).textContent = (s.level || "").toLowerCase();
         });
         compte.textContent = "0 / " + attendues;
 
       } else if (e.phase === "level") {
         (e.sources || []).forEach(s => {
-          ligne(s).classList.replace("attente", "encours");
+          ligne(s, e.level).classList.replace("attente", "encours");
         });
 
       } else if (e.phase === "source") {
         repondues++;
-        const el = ligne(e.source);
+        const el = ligne(e.source, e.level);
         el.className = "suivi-ligne fini";
         const teinte = TEINTE_STATUT[e.status] || "#60738f";
         $(".puce", el).style.background = teinte;
@@ -547,6 +574,11 @@
 
       } else if (e.phase === "early_stop") {
         titre.textContent = T("an.earlyStop", { n: e.saved });
+        // La collecte s'arrete la, mais l'enrichissement MITRE, le
+        // croisement des vulnerabilites et la redaction continuent. Le
+        // fil doit dire ce qui se passe vraiment, pas s'arreter net.
+        const fil = $(".fil", zone);
+        if (fil) fil.classList.add("fil-finition");
         // Les sources jamais interrogees ne restent pas en suspens : une
         // ligne qui tourne indefiniment ferait croire a un blocage.
         $$(".suivi-ligne.attente, .suivi-ligne.encours", lignes)
@@ -889,6 +921,103 @@
     }));
   }
 
+  // ------------------------------------------------------------------
+  // Export d'une analyse, et rapport journalier
+  // ------------------------------------------------------------------
+  async function telecharger(url, secours) {
+    try {
+      const r = await fetch(url);
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        P().toast(d.error || T("e.exportFailed"), "ko");
+        return;
+      }
+      const blob = await r.blob();
+      const entete = r.headers.get("Content-Disposition") || "";
+      const m = entete.match(/filename="([^"]+)"/);
+      const nom = m ? m[1] : secours;
+
+      const lien = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = lien;
+      a.download = nom;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(lien), 4000);
+      P().toast(nom + " \u00b7 " + P().taille(blob.size), "ok");
+    } catch (e) {
+      P().toast(T("e.exportFailed"), "ko");
+    }
+  }
+
+  function initExports() {
+    // Delegation : les boutons d'export naissent avec chaque resultat,
+    // les brancher un par un les manquerait au prochain rendu.
+    document.addEventListener("click", async (ev) => {
+      const exp = ev.target.closest("[data-export-ioc]");
+      if (exp) {
+        const fmt = exp.dataset.exportIoc, ioc = exp.dataset.ioc;
+        exp.disabled = true;
+        await telecharger(
+          "/api/export-analysis/" + fmt + "?ioc=" + encodeURIComponent(ioc),
+          "octupus_analyse." + fmt);
+        exp.disabled = false;
+        return;
+      }
+      const lien = ev.target.closest("[data-copier-lien]");
+      if (lien) {
+        // Un lien vers l'analyse, pas vers le fichier : le destinataire
+        // relance l'analyse et voit des donnees fraiches.
+        const url = location.origin + "/?ioc="
+                  + encodeURIComponent(lien.dataset.copierLien)
+                  + "&tlp=" + tlpActif;
+        await P().copier(url);
+      }
+    });
+  }
+
+  async function chargeJournal() {
+    const choix = $("#jour-journal"), compte = $("#compte-journal");
+    if (!choix) return;
+    const jour = choix.value || "";
+    // appel() sans corps fait un GET : c'est ce qu'on veut ici.
+    const { data } = await appel("/api/journal" + (jour ? "?date=" + jour : ""));
+    if (!data || data.error) { compte.textContent = ""; return; }
+
+    if (!choix.options.length) {
+      (data.available_days || []).forEach(j => {
+        const o = document.createElement("option");
+        o.value = j; o.textContent = j;
+        choix.appendChild(o);
+      });
+      if (!choix.options.length) {
+        const o = document.createElement("option");
+        o.value = data.date; o.textContent = data.date;
+        choix.appendChild(o);
+      }
+    }
+    compte.textContent = data.count
+      ? T("jr.count", { n: data.count })
+      : T("jr.none");
+    compte.classList.toggle("vide", !data.count);
+  }
+
+  function initJournal() {
+    const choix = $("#jour-journal");
+    if (!choix) return;
+    choix.addEventListener("change", chargeJournal);
+    $$("[data-journal]").forEach(b => b.addEventListener("click", async () => {
+      const fmt = b.dataset.journal;
+      const jour = choix.value || "";
+      b.disabled = true;
+      await telecharger(
+        "/api/journal/" + fmt + (jour ? "?date=" + jour : ""),
+        "octupus_journal." + fmt);
+      b.disabled = false;
+    }));
+  }
+
   function initSession() {
     $("#btn-rapport").addEventListener("click", async (e) => {
       e.target.disabled = true;
@@ -1099,7 +1228,7 @@
       history.pushState({ vue: vue }, "", "#" + vue);
     }
 
-    if (vue === "session") chargeSession();
+    if (vue === "session") { chargeSession(); chargeJournal(); }
     if (vue === "sources") chargeSources();
     if (vue === "diagnostic" && !$("#zone-diag").innerHTML.trim()) lanceDiagnostic();
   }
@@ -1143,6 +1272,8 @@
 
     P().brancherCopie();
     P().brancherExports();
+    initExports();
+    initJournal();
     P().brancherRaccourcis(montre);
 
     $$(".onglet").forEach(o => o.addEventListener("click", () => montre(o.dataset.vue)));

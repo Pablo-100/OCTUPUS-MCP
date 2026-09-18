@@ -739,6 +739,39 @@ a.tech-id:hover{background:rgba(168,85,247,.24)}
    defaut — fond clair, bordures systeme — au milieu d'un theme sombre.
    ==================================================================== */
 
+/* ================= RAPPORT JOURNALIER ============================== */
+/* Il s'appuie sur le journal persiste, pas sur la session : il couvre
+   donc aussi les analyses d'avant le dernier redemarrage. */
+.bloc.journal{border-color:rgba(168,85,247,.22)}
+.ligne-journal{
+  display:flex; align-items:center; gap:14px; flex-wrap:wrap;
+  margin:14px 0 10px;
+}
+.champ-jour{display:flex; align-items:center; gap:9px; font-size:12.5px; color:var(--encre-2)}
+.choix-jour{
+  padding:7px 11px; border-radius:var(--r-s);
+  background:rgba(10,14,26,.6); border:1px solid var(--trait-neutre);
+  color:var(--encre); font-family:var(--mono); font-size:12.5px;
+}
+.choix-jour:focus{outline:none; border-color:var(--trait-fort); box-shadow:var(--lueur)}
+.compte-journal{font-size:12px; color:var(--cyan)}
+.compte-journal.vide{color:var(--encre-3)}
+.ligne-journal .groupe-export{margin-left:auto}
+/* Le marquage TLP du rapport n'est pas un detail de mise en page : il
+   decide qui peut le recevoir. */
+.note-tlp-journal{
+  margin:0; padding:9px 12px; border-radius:var(--r-s);
+  background:rgba(255,184,0,.06); border:1px solid rgba(255,184,0,.2);
+}
+
+/* ---------------- EXPORT D'UNE ANALYSE ---------------- */
+.bloc.export-analyse{background:rgba(0,0,0,.18)}
+.bloc.export-analyse .groupe-export{gap:10px}
+
+@media (max-width:760px){
+  .ligne-journal .groupe-export{margin-left:0; width:100%}
+}
+
 /* ================= FRAICHEUR DES PREUVES =========================== */
 /* L'audit affichait « 0.971 » sans son sens. Une barre dit la meme chose
    d'un coup d'oeil : ce qui reste du poids apres decroissance. */
@@ -788,6 +821,14 @@ a.tech-id:hover{background:rgba(168,85,247,.24)}
   animation:fil-tourne .8s linear infinite;
 }
 @keyframes fil-tourne{to{transform:rotate(360deg)}}
+/* Apres l'arret anticipe, la collecte est finie mais l'enrichissement
+   MITRE, le croisement des vulnerabilites et la redaction continuent. Le
+   fil ralentit au lieu de s'arreter net : il dit « ca finit », pas « ca
+   cherche encore ». */
+.fil.fil-finition{
+  animation-duration:2.4s;
+  border-top-color:var(--benin);
+}
 
 .suivi-lignes{display:flex; flex-direction:column; gap:1px}
 .suivi-ligne{

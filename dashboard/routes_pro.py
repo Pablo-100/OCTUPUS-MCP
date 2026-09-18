@@ -279,8 +279,153 @@ async def api_export(request: web.Request) -> web.StreamResponse:
     )
 
 
+# ---------------------------------------------------------------------
+# Export d'UNE analyse
+# ---------------------------------------------------------------------
+async def api_export_analyse(request: web.Request) -> web.StreamResponse:
+    """Exporte une seule analyse de la session, en PDF ou en JSON.
+
+    L'export de session existait deja, mais il prenait tout. Un analyste
+    qui veut transmettre UN verdict — a un collegue, dans un ticket — ne
+    doit pas avoir a envoyer les quarante autres, dont certains ne
+    regardent pas son destinataire.
+
+    L'indicateur est designe par sa valeur : c'est ce que l'utilisateur a
+    sous les yeux, et cela evite un identifiant de position qui changerait
+    a chaque nouvelle analyse.
+    """
+    fmt = (request.match_info.get("format") or "json").lower()
+    valeur = (request.query.get("ioc") or "").strip()
+    if not valeur:
+        return _json({"error": "Indicateur absent."}, 400)
+
+    trouvee = next((a for a in reversed(mcp_server._SESSION)
+                    if a.ioc.value == valeur), None)
+    if trouvee is None:
+        return _json({
+            "error": "Analyse introuvable dans la session.",
+            "detail": ("Relancer l'analyse de cet indicateur, ou utiliser le "
+                       "rapport journalier si elle date d'une session "
+                       "precedente."),
+        }, 404)
+
+    horodatage = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    court = re.sub(r"[^A-Za-z0-9._-]", "_", valeur)[:48]
+
+    if fmt == "json":
+        from dashboard import exports
+        contenu = exports.vers_json([trouvee])
+        return web.Response(
+            body=contenu.encode("utf-8"), content_type="application/json",
+            charset="utf-8",
+            headers={"Content-Disposition":
+                     f'attachment; filename="octupus_{court}_{horodatage}.json"'})
+
+    if fmt == "pdf":
+        from tools import report
+        try:
+            chemin = await asyncio.to_thread(
+                report.generate, [trouvee],
+                title=f"Analyse de {valeur}")
+        except ImportError as exc:
+            return _json({"error": "Generation PDF indisponible.",
+                          "detail": str(exc)}, 501)
+        except Exception as exc:
+            log.warning("Export PDF en echec : %s", type(exc).__name__)
+            return _json({"error": "Generation PDF impossible.",
+                          "detail": f"{type(exc).__name__}: {exc}"}, 500)
+        return web.FileResponse(chemin, headers={
+            "Content-Disposition":
+                f'attachment; filename="octupus_{court}_{horodatage}.pdf"'})
+
+    return _json({"error": f"Format inconnu : {fmt}.",
+                  "detail": "Formats disponibles : pdf, json."}, 400)
+
+
+# ---------------------------------------------------------------------
+# Rapport journalier
+# ---------------------------------------------------------------------
+async def api_journal(request: web.Request) -> web.Response:
+    """Bilan d'une journee, et liste des journees disponibles."""
+    from core import journal
+
+    jour = (request.query.get("date") or "").strip()
+    try:
+        cible = datetime.date.fromisoformat(jour) if jour else None
+    except ValueError:
+        return _json({"error": f"Date invalide : {jour}.",
+                      "detail": "Format attendu : AAAA-MM-JJ."}, 400)
+
+    bilan = journal.resume(cible)
+    bilan["available_days"] = journal.jours_disponibles()
+    # Le detail complet est volumineux et n'a pas sa place dans un apercu.
+    bilan.pop("entries", None)
+    return _json(bilan)
+
+
+async def api_rapport_journalier(request: web.Request) -> web.StreamResponse:
+    """Rapport de TOUTES les analyses d'une journee, PDF ou JSON.
+
+    La session vit en memoire et disparait au redemarrage. Ce rapport
+    s'appuie donc sur le journal quotidien, qui survit — c'est la seule
+    facon de rendre compte d'une journee entiere de travail.
+    """
+    from core import journal
+
+    fmt = (request.match_info.get("format") or "json").lower()
+    jour = (request.query.get("date") or "").strip()
+    try:
+        cible = datetime.date.fromisoformat(jour) if jour else None
+    except ValueError:
+        return _json({"error": f"Date invalide : {jour}.",
+                      "detail": "Format attendu : AAAA-MM-JJ."}, 400)
+
+    bilan = journal.resume(cible)
+    if not bilan["count"]:
+        return _json({
+            "error": f"Aucune analyse journalisee le {bilan['date']}.",
+            "detail": "Les journees disponibles : "
+                      + (", ".join(journal.jours_disponibles(10)) or "aucune"),
+        }, 404)
+
+    nom = f"octupus_journal_{bilan['date']}"
+
+    if fmt == "json":
+        contenu = json.dumps({
+            "tool": "OCTUPUS MCP",
+            "format": "octupus-daily/1.0",
+            "generated_at": datetime.datetime.now(
+                datetime.timezone.utc).isoformat(),
+            **bilan,
+        }, ensure_ascii=False, indent=2, default=str)
+        return web.Response(
+            body=contenu.encode("utf-8"), content_type="application/json",
+            charset="utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{nom}.json"'})
+
+    if fmt == "pdf":
+        from tools import report_journal
+        try:
+            chemin = await asyncio.to_thread(report_journal.generer, bilan)
+        except ImportError as exc:
+            return _json({"error": "Generation PDF indisponible.",
+                          "detail": str(exc)}, 501)
+        except Exception as exc:
+            log.warning("Rapport journalier en echec : %s", type(exc).__name__)
+            return _json({"error": "Generation PDF impossible.",
+                          "detail": f"{type(exc).__name__}: {exc}"}, 500)
+        return web.FileResponse(chemin, headers={
+            "Content-Disposition": f'attachment; filename="{nom}.pdf"'})
+
+    return _json({"error": f"Format inconnu : {fmt}.",
+                  "detail": "Formats disponibles : pdf, json."}, 400)
+
+
 def enregistrer(app: web.Application) -> None:
     """Branche les routes sur l'application."""
     app.router.add_post("/api/upload", api_upload)
     app.router.add_post("/api/analyze-list", api_analyze_list)
     app.router.add_get("/api/export/{format}", api_export)
+    app.router.add_get("/api/export-analysis/{format}", api_export_analyse)
+    app.router.add_get("/api/journal", api_journal)
+    app.router.add_get("/api/journal/{format}", api_rapport_journalier)

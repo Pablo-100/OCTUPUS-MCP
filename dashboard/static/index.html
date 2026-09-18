@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap">
-<link rel="icon" href="/static/octupus.svg" type="image/svg+xml">
+<link rel="icon" href="/static/octupus-32.png" sizes="32x32" type="image/png">
 <link rel="icon" href="/static/octupus-64.png" sizes="64x64" type="image/png">
 <link rel="stylesheet" href="/static/app.css">
 </head>
@@ -274,6 +274,28 @@
       </header>
 
       <div class="repartition" id="repartition"></div>
+
+      <!-- Le rapport journalier s'appuie sur le journal persiste, pas sur
+           la session : il couvre donc aussi les analyses d'avant le
+           dernier redemarrage. -->
+      <section class="bloc journal" id="bloc-journal">
+        <h3 data-i18n="jr.title">Daily report</h3>
+        <p class="rien" data-i18n="jr.desc"></p>
+        <div class="ligne-journal">
+          <label class="champ-jour">
+            <span data-i18n="jr.day">Day</span>
+            <select id="jour-journal" class="choix-jour"></select>
+          </label>
+          <span class="compte-journal mono" id="compte-journal"></span>
+          <div class="groupe-export">
+            <span class="etiquette" data-i18n="jr.download">Download</span>
+            <button class="bouton-fantome" type="button" data-journal="pdf">PDF</button>
+            <button class="bouton-fantome" type="button" data-journal="json">JSON</button>
+          </div>
+        </div>
+        <p class="rien note-tlp-journal" data-i18n="jr.tlpNote"></p>
+      </section>
+
       <div id="zone-session"></div>
     </section>
 

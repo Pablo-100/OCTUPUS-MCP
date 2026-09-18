@@ -250,18 +250,37 @@ def test_libelles_fraicheur_traduits():
 # =====================================================================
 # Hygiene des assets
 # =====================================================================
-def test_une_seule_source_par_type_de_favicon():
-    """Trois declarations concurrentes laissaient le navigateur choisir.
+def test_aucun_favicon_ambigu():
+    """Trois declarations concurrentes laissaient le navigateur choisir,
+    et le resultat variait de l'un a l'autre — ce qu'une icone de marque
+    ne doit precisement pas faire.
 
-    Le resultat variait d'un navigateur a l'autre, ce qui est exactement
-    ce qu'une icone de marque ne doit pas faire.
+    Plusieurs PNG de TAILLES differentes sont en revanche la maniere
+    normale de declarer un favicon : le navigateur prend celui qui lui
+    convient. Ce qu'il ne faut pas, c'est deux declarations que rien ne
+    distingue.
     """
     page = (STATIQUE / "index.html").read_text(encoding="utf-8")
     declarations = re.findall(r'<link rel="icon"[^>]*>', page)
-    types = [re.search(r'type="([^"]+)"', d) for d in declarations]
-    types = [m.group(1) for m in types if m]
-    assert len(types) == len(set(types)), \
-        f"plusieurs favicons du meme type : {declarations}"
+    assert declarations, "aucun favicon declare"
+
+    empreintes = []
+    for d in declarations:
+        t = re.search(r'type="([^"]+)"', d)
+        taille = re.search(r'sizes="([^"]+)"', d)
+        empreintes.append((t.group(1) if t else "",
+                           taille.group(1) if taille else ""))
+    assert len(empreintes) == len(set(empreintes)), \
+        f"deux favicons que rien ne distingue : {declarations}"
+
+
+def test_le_favicon_est_la_marque_du_projet():
+    """L'onglet doit porter le logo du projet, pas un dessin approchant."""
+    page = (STATIQUE / "index.html").read_text(encoding="utf-8")
+    for d in re.findall(r'<link rel="icon"[^>]*href="/static/([^"]+)"', page):
+        assert d.startswith("octupus"), \
+            f"favicon {d} : ce n'est pas la marque du projet"
+        assert (STATIQUE / d).exists()
 
 
 def test_aucun_asset_reference_est_absent():
