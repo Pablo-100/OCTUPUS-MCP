@@ -197,7 +197,8 @@ def generer(bilan: dict, *, out_path: str | Path | None = None) -> Path:
                 if float(e.get("score") or 0) > 0]
     if notables:
         histoire.append(Paragraph("Indicateurs les plus menacants", h2))
-        lignes = [["Indicateur", "Type", "Score", "Classement", "Sources"]]
+        lignes = [["Indicateur", "Type", "Score", "Classement", "Sources",
+                   "Analyses"]]
         for e in notables:
             lignes.append([
                 Paragraph(str(e.get("ioc", ""))[:70], petit),
@@ -205,9 +206,12 @@ def generer(bilan: dict, *, out_path: str | Path | None = None) -> Path:
                 f"{e.get('score', 0)}",
                 LIBELLE_BANDE.get(e.get("band", ""), e.get("band", "")),
                 f"{e.get('sources_responding', 0)}/{e.get('sources_total', 0)}",
+                # Un indicateur repasse plusieurs fois dans la journee ne
+                # gagne pas de lignes : il gagne un compteur.
+                f"{e.get('analyses', 1)}",
             ])
-        table = Table(lignes, colWidths=[72 * mm, 18 * mm, 15 * mm, 42 * mm,
-                                         18 * mm], repeatRows=1)
+        table = Table(lignes, colWidths=[62 * mm, 16 * mm, 14 * mm, 38 * mm,
+                                         17 * mm, 18 * mm], repeatRows=1)
         style = [
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eef2f6")),
             ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),

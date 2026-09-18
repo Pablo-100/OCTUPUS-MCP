@@ -154,7 +154,23 @@ def resume(jour: date | None = None) -> dict:
         repartition[e.get("band", "?")] = repartition.get(e.get("band", "?"), 0) + 1
         par_type[e.get("type", "?")] = par_type.get(e.get("type", "?"), 0) + 1
 
-    notables = sorted(entrees, key=lambda e: -float(e.get("score") or 0))[:10]
+    # Les plus menacants : un indicateur analyse trois fois n'est pas trois
+    # fois plus menacant. Il occupait pourtant trois lignes du classement,
+    # et dix lignes ne montraient plus que quatre indicateurs distincts.
+    # On garde son analyse la plus forte, et on dit combien de fois il est
+    # passe — la repetition est une information, pas une ligne de plus.
+    vus: dict[tuple, int] = {}
+    meilleures: dict[tuple, dict] = {}
+    for e in entrees:
+        cle = (e.get("ioc"), e.get("type"))
+        vus[cle] = vus.get(cle, 0) + 1
+        garde = meilleures.get(cle)
+        if garde is None or float(e.get("score") or 0) > float(
+                garde.get("score") or 0):
+            meilleures[cle] = e
+    notables = sorted(
+        (dict(e, analyses=vus[cle]) for cle, e in meilleures.items()),
+        key=lambda e: -float(e.get("score") or 0))[:10]
     return {
         "date": (jour or datetime.now(timezone.utc).date()).isoformat(),
         "count": len(entrees),

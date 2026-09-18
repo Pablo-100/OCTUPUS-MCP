@@ -85,6 +85,26 @@ def test_le_bilan_resume_la_journee(journal_isole):
     assert b["notable"][0]["score"] >= b["notable"][-1]["score"]
 
 
+def test_un_indicateur_repasse_ne_prend_qu_une_ligne(journal_isole):
+    """Dix lignes de classement ne montraient que quatre indicateurs.
+
+    Analyser trois fois la meme adresse dans la journee — ce qui arrive
+    des qu'on verifie une correction — la faisait occuper trois lignes
+    des « plus menacants ». Elle n'est pas trois fois plus menacante.
+    """
+    journal.enregistrer([_analyse("8.8.8.8", 0.3), _analyse("8.8.8.8", 0.9),
+                         _analyse("8.8.8.8", 0.1), _analyse("1.1.1.1", 0.5)])
+    notables = journal.resume()["notable"]
+
+    assert [e["ioc"] for e in notables] == ["8.8.8.8", "1.1.1.1"],         "un indicateur ne doit apparaitre qu'une fois, le plus menacant devant"
+    fort = notables[0]
+    assert fort["analyses"] == 3, "le nombre de passages doit rester lisible"
+    assert fort["score"] == max(
+        e["score"] for e in journal.lire() if e["ioc"] == "8.8.8.8"),         "c'est l'analyse la plus forte qui represente l'indicateur"
+    # Le detail du jour, lui, garde bien les quatre analyses.
+    assert journal.resume()["count"] == 4
+
+
 # =====================================================================
 # Confinement — le journal contient des indicateurs en clair
 # =====================================================================
