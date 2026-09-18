@@ -739,6 +739,36 @@ a.tech-id:hover{background:rgba(168,85,247,.24)}
    defaut — fond clair, bordures systeme — au milieu d'un theme sombre.
    ==================================================================== */
 
+/* ================= GARANTIE D'ANALYSE STATIQUE ===================== */
+/* La contrainte absolue n.3 vivait dans un paragraphe en bas de bloc.
+   C'est la premiere chose qu'un lecteur doit voir avant de croire quoi
+   que ce soit d'un rapport sur un binaire suspect. */
+.garantie-forte{
+  display:flex; align-items:center; gap:10px; margin:0 0 14px;
+  padding:11px 14px; border-radius:var(--r-s);
+  background:rgba(0,229,160,.07); border:1px solid rgba(0,229,160,.3);
+  font-size:13px; line-height:1.55; color:var(--encre);
+}
+.garantie-forte .puce{width:8px; height:8px; border-radius:50%; flex:none}
+
+/* Couverture : sur un gros fichier la dissection ne porte que sur une
+   fenetre. Le chiffre doit se lire d'un coup d'oeil, pas se deduire. */
+.couverture{margin:0 0 15px}
+.couverture-tete{
+  display:flex; justify-content:space-between; align-items:baseline;
+  font-size:12px; color:var(--encre-2); margin-bottom:5px;
+}
+.couverture-barre{
+  display:block; height:8px; border-radius:999px;
+  background:rgba(0,0,0,.4); border:1px solid var(--trait-neutre);
+  overflow:hidden;
+}
+.couverture-barre i{
+  display:block; height:100%; border-radius:999px;
+  background:linear-gradient(90deg, var(--cyan), var(--violet));
+}
+.couverture .rien{margin-top:6px}
+
 /* ================= RAPPORT JOURNALIER ============================== */
 /* Il s'appuie sur le journal persiste, pas sur la session : il couvre
    donc aussi les analyses d'avant le dernier redemarrage. */

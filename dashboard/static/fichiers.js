@@ -138,8 +138,36 @@
     // ---- Analyse statique -------------------------------------------------
     if (d.static_analysis) {
       const s = d.static_analysis;
-      html += `<div class="bloc pleine"><h3>${t("f.staticTitle")}</h3>
-        <div class="src-meta">
+      html += `<div class="bloc pleine"><h3>${t("f.staticTitle")}</h3>`;
+
+      // Contrainte absolue n.3. Elle etait dans un paragraphe en bas de
+      // bloc ; c'est la premiere chose qu'un lecteur doit voir, et le
+      // serveur la publie comme un champ — on l'affiche comme tel.
+      if (s.executed === false) {
+        html += `<p class="garantie-forte">
+          <span class="puce" style="background:#00e5a0"></span>
+          ${esc(t("f.neverExecuted"))}</p>`;
+      }
+
+      // Couverture : sur un gros fichier, la dissection ne porte que sur
+      // une fenetre. Le rapport le disait en avertissement ; le chiffre
+      // merite d'etre lu d'un coup d'oeil.
+      if (s.coverage_percent != null && s.coverage_percent < 100) {
+        const pct = s.coverage_percent;
+        html += `<div class="couverture">
+          <div class="couverture-tete">
+            <span>${esc(t("f.coverage"))}</span>
+            <span class="mono">${pct} %</span>
+          </div>
+          <span class="couverture-barre"><i style="width:${pct}%"></i></span>
+          <p class="rien">${esc(t("f.coverageNote", {
+            lu: global.OctupusPro.taille(s.scanned_bytes || 0),
+            tout: global.OctupusPro.taille(s.total_bytes || 0) }))}</p>
+        </div>`;
+      }
+
+      html += `<div class="src-meta">
+          <span><em>${t("f.realType")}</em><b>${esc(s.file_type || "?")}</b></span>
           <span><em>${t("f.pe")}</em><b>${s.is_pe ? t("c.yes") : t("c.no")}</b></span>
           <span><em>${t("f.packed")}</em><b style="color:${s.packed ? "#ff8c42" : "inherit"}">${s.packed ? t("c.yes") : t("c.no")}</b></span>
           <span><em>${t("f.imports")}</em><b>${(s.suspect_imports || []).length}</b></span>
@@ -193,8 +221,20 @@
               + s.mitre_hypotheses.map(id => '<span class="tech-id">' + esc(id) + "</span>").join(" ")
               + "</p>";
       }
-      (s.warnings || []).forEach(w => { html += '<p class="rien">' + esc(w) + "</p>"; });
-      html += '<p class="garantie">' + esc(s.analysis_note) + "</p></div>";
+      // Deux faits sont desormais affiches en tete, comme des donnees :
+      // la non-execution et la couverture. Le serveur les redit en texte
+      // libre — il le doit, ses clients MCP n'ont que du texte. Les
+      // reafficher ici donnerait la meme phrase deux fois, et deux
+      // arrondis differents pour une meme taille. Une seule occurrence.
+      (s.warnings || []).forEach(w => {
+        if (s.coverage_percent != null && s.coverage_percent < 100
+            && String(w).indexOf("DEEP_SCAN_WINDOW_MB") !== -1) return;
+        html += '<p class="rien">' + esc(w) + "</p>";
+      });
+      if (s.executed !== false) {
+        html += '<p class="garantie">' + esc(s.analysis_note) + "</p>";
+      }
+      html += "</div>";
 
       if ((d.hardcoded_ioc_verdicts || []).length) {
         html += `<div class="bloc"><h3>${t("f.hardVerdicts")}</h3><table class="kv">`

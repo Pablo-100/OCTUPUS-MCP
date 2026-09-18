@@ -300,3 +300,71 @@ def test_aucun_asset_present_est_orphelin():
     orphelins = [f.name for f in STATIQUE.iterdir()
                  if f.suffix in {".png", ".svg"} and f.name not in references]
     assert not orphelins, f"assets orphelins : {orphelins}"
+
+
+# =====================================================================
+# Analyse statique : chaque fait dit une fois, et une seule
+# =====================================================================
+@pytest.fixture(scope="module")
+def fichiers_js() -> str:
+    return (STATIQUE / "fichiers.js").read_text(encoding="utf-8")
+
+
+def test_la_non_execution_est_un_fait_affiche_pas_une_note(fichiers_js):
+    """Contrainte absolue n.3 : le fichier n'est jamais execute.
+
+    Le serveur la publie comme un champ (`executed: false`) ; elle etait
+    noyee dans un paragraphe en bas de bloc. Un lecteur doit la voir
+    avant de croire quoi que ce soit du rapport.
+    """
+    bloc = fichiers_js.split("if (d.static_analysis)")[1]
+    assert "s.executed === false" in bloc,         "la garantie doit venir du champ, pas d'une phrase"
+    assert "garantie-forte" in bloc
+
+
+def test_la_garantie_n_est_pas_dite_deux_fois(fichiers_js):
+    """Le serveur redit la garantie en texte libre — il le doit, ses
+    clients MCP n'ont que du texte. L'ecran, lui, l'affiche deja."""
+    bloc = fichiers_js.split("if (d.static_analysis)")[1]
+    assert 's.executed !== false' in bloc,         "le paragraphe du serveur doit s'effacer quand le fait est affiche"
+    assert bloc.count("analysis_note") == 1
+
+
+def test_la_couverture_est_montree_et_non_repetee(fichiers_js):
+    """Sur un gros fichier la dissection ne porte que sur une fenetre :
+    le chiffre se lit d'un coup d'oeil, et une seule fois."""
+    bloc = fichiers_js.split("if (d.static_analysis)")[1]
+    assert "coverage_percent" in bloc and "couverture-barre" in bloc
+    assert "DEEP_SCAN_WINDOW_MB" in bloc,         "l'avertissement equivalent du serveur doit etre reconnu et filtre"
+
+
+def test_les_tailles_affichees_viennent_du_meme_formateur(fichiers_js):
+    """Deux arrondis pour une meme taille, c'est une contradiction a
+    l'ecran : 8 Mo sous la barre, 7.6 Mo dans la phrase du serveur."""
+    bloc = fichiers_js.split("coverage_percent < 100")[1][:600]
+    assert "OctupusPro.taille" in bloc,         "les octets doivent passer par le formateur commun"
+    assert "1048576" not in bloc, "pas d'arrondi maison a cote du serveur"
+
+
+def test_libelles_statiques_traduits():
+    src = (STATIQUE / "i18n.js").read_text(encoding="utf-8")
+    debut_fr = src.index("\n    fr: {")
+    en, fr = src[:debut_fr], src[debut_fr:]
+    for cle in ("f.neverExecuted", "f.coverage", "f.coverageNote"):
+        assert en.count(f'"{cle}":') == 1, f"{cle} : EN manquante ou dupliquee"
+        assert fr.count(f'"{cle}":') == 1, f"{cle} : FR manquante ou dupliquee"
+
+
+def test_la_garantie_et_la_couverture_sont_habillees():
+    """Une classe sans regle CSS s'affiche comme du texte nu.
+
+    La recherche exige une fin de selecteur : sans cela, `.couverture`
+    serait satisfaite par la regle de `.couverture-tete`, et le test ne
+    prouverait rien.
+    """
+    css = (STATIQUE / "app.css").read_text(encoding="utf-8")
+    for classe in ("garantie-forte", "couverture", "couverture-tete",
+                   "couverture-barre"):
+        assert re.search(r"\." + classe + r"(?![\w-])", css), \
+            f".{classe} n'a aucune regle"
+
