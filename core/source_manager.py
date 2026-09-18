@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import config
@@ -152,9 +154,25 @@ async def collect(
     max_level: SourceLevel = SourceLevel.QUOTA_API,
     allow_early_stop: bool = True,
     only: set[str] | None = None,
+    on_progress: Callable[[dict], None] | None = None,
 ) -> CollectionReport:
-    """Interroge les sources dans l'ordre impose et retourne leurs verdicts."""
+    """Interroge les sources dans l'ordre impose et retourne leurs verdicts.
+
+    `on_progress` est un rappel OPTIONNEL, appele a chaque evenement de
+    collecte. Il sert a rendre compte de l'avancement a un utilisateur ;
+    il ne peut rien decider. Le chemin MCP ne le passe pas et se comporte
+    donc exactement comme avant.
+    """
     gate = gate or TLPGate(level=ioc.tlp)
+
+    def signaler(**evenement) -> None:
+        """Un rappel qui leve ne doit jamais interrompre une analyse."""
+        if on_progress is None:
+            return
+        try:
+            on_progress(evenement)
+        except Exception as exc:
+            log.debug("Rappel de progression en echec : %s", type(exc).__name__)
 
     candidates = [c for c in registry() if c.handles(ioc)]
     if only:
@@ -164,6 +182,14 @@ async def collect(
     levels_used: list[str] = []
     stopped_early = False
     quota_saved = 0
+
+    # Le plan est annonce AVANT la premiere requete : l'utilisateur voit
+    # ce qui va etre interroge, et dans quel ordre.
+    signaler(phase="plan", total=len(candidates),
+             sources=[{"source": c.name, "level": c.level.name,
+                       "weight": config.SOURCE_WEIGHTS.get(
+                           c.name, config.DEFAULT_SOURCE_WEIGHT)}
+                      for c in candidates])
 
     for level in (SourceLevel.LOCAL_FEED, SourceLevel.SCRAPING,
                   SourceLevel.FREE_API, SourceLevel.KEYED_API,
@@ -185,6 +211,7 @@ async def collect(
                 "Arret anticipe avant le niveau %s pour %s : verdict deja etabli.",
                 level.name, ioc.type.value,
             )
+            signaler(phase="early_stop", before=level.name, saved=quota_saved)
             break
 
         # Les connecteurs sans cle configuree sont ecartes sans bruit :
@@ -193,13 +220,37 @@ async def collect(
         skipped = [c for c in tier if not c.is_configured()]
         for c in skipped:
             results.append(SourceResult.no_key(c.name, c.level))
+            signaler(phase="source", source=c.name, level=c.level.name,
+                     status="no_key", score=0.0, ms=0)
 
         if not runnable:
             continue
 
         levels_used.append(level.name)
+        signaler(phase="level", level=level.name,
+                 sources=[c.name for c in runnable])
+
+        async def _observe(connector):
+            """Signale la source des QU'ELLE repond, pas a la fin du niveau."""
+            debut = time.monotonic()
+            try:
+                resultat = await connector.fetch(ioc, gate)
+            except BaseException as exc:
+                signaler(phase="source", source=connector.name,
+                         level=connector.level.name, status="unavailable",
+                         error=type(exc).__name__,
+                         ms=int((time.monotonic() - debut) * 1000))
+                raise
+            signaler(phase="source", source=connector.name,
+                     level=connector.level.name, status=resultat.status,
+                     score=round(resultat.score, 3),
+                     from_cache=bool(resultat.from_cache),
+                     evidence=(resultat.evidence or [""])[0][:140],
+                     ms=int((time.monotonic() - debut) * 1000))
+            return resultat
+
         gathered = await asyncio.gather(
-            *(c.fetch(ioc, gate) for c in runnable), return_exceptions=True
+            *(_observe(c) for c in runnable), return_exceptions=True
         )
         for connector, outcome in zip(runnable, gathered):
             if isinstance(outcome, BaseException):

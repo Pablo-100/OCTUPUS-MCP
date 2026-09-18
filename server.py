@@ -25,6 +25,7 @@ en sous-processus et lui parle en JSON-RPC.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import sys
@@ -270,8 +271,16 @@ def _tool_definitions() -> list[dict]:
 # ---------------------------------------------------------------------
 # Implementation des outils
 # ---------------------------------------------------------------------
+# Rappel de progression de la tache courante. Une ContextVar plutot
+# qu'un parametre : les quatre outils IOC passent tous par
+# _analyze_simple, et une ContextVar est isolee par tache — deux analyses
+# simultanees ne peuvent pas se melanger.
+_PROGRES: contextvars.ContextVar = contextvars.ContextVar("progres", default=None)
+
+
 async def _analyze_simple(raw: str, tlp: str | None, verbose: bool) -> dict:
-    analysis = await pipeline.analyze_ioc(raw, tlp=tlp)
+    analysis = await pipeline.analyze_ioc(raw, tlp=tlp,
+                                          on_progress=_PROGRES.get())
     _remember([analysis])
     return pipeline.render(analysis, verbose=verbose)
 
@@ -527,6 +536,21 @@ _HANDLERS = {
     "threat_intel_bulk_analyze": _tool_bulk_analyze,
     "threat_intel_generate_report": _tool_generate_report,
 }
+
+
+async def dispatch_stream(name: str, arguments: dict | None,
+                          on_progress) -> dict:
+    """Comme dispatch(), en rendant compte de l'avancement.
+
+    Meme point d'entree, memes gardes, meme ordre d'interrogation : seule
+    l'observation change. Un outil qui ne sait pas rendre compte
+    fonctionne normalement et n'emet rien.
+    """
+    jeton = _PROGRES.set(on_progress)
+    try:
+        return await dispatch(name, arguments)
+    finally:
+        _PROGRES.reset(jeton)
 
 
 async def dispatch(name: str, arguments: dict | None) -> dict:

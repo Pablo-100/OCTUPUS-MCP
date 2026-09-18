@@ -46,6 +46,7 @@ async def analyze_ioc(
     allow_early_stop: bool = True,
     only: set[str] | None = None,
     prebuilt: IOC | None = None,
+    on_progress=None,
 ) -> Analysis:
     """Analyse complete d'un indicateur unique.
 
@@ -64,6 +65,7 @@ async def analyze_ioc(
     report = await source_manager.collect(
         ioc, gate=gate, max_level=max_level,
         allow_early_stop=allow_early_stop, only=only,
+        on_progress=on_progress,
     )
 
     # Enrichissement des vulnerabilites exposees. Il s'execute apres la

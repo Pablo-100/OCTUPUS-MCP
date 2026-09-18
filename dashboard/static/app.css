@@ -739,6 +739,57 @@ a.tech-id:hover{background:rgba(168,85,247,.24)}
    defaut — fond clair, bordures systeme — au milieu d'un theme sombre.
    ==================================================================== */
 
+/* ================= SUIVI EN DIRECT ================================= */
+/* Un spinner generique pendant vingt-cinq secondes ne dit rien. Ici on
+   voit le plan d'interrogation complet, puis chaque source se renseigner
+   au fil du flux SSE. */
+.suivi{
+  background:var(--verre); border:1px solid var(--trait-neutre);
+  border-radius:var(--r); padding:18px 22px; backdrop-filter:blur(12px);
+}
+.suivi-tete{display:flex; align-items:center; gap:11px; margin-bottom:14px}
+.suivi-tete strong{font-size:14px; font-weight:600}
+.suivi-compte{margin-left:auto; font-size:12px; color:var(--encre-3)}
+/* Fil qui tourne : discret, il dit « ca travaille », pas « attends ». */
+.fil{
+  width:13px; height:13px; flex:none; border-radius:50%;
+  border:2px solid var(--trait-neutre); border-top-color:var(--cyan);
+  animation:fil-tourne .8s linear infinite;
+}
+@keyframes fil-tourne{to{transform:rotate(360deg)}}
+
+.suivi-lignes{display:flex; flex-direction:column; gap:1px}
+.suivi-ligne{
+  display:grid; grid-template-columns:9px 165px 92px 1fr auto;
+  align-items:center; gap:11px; padding:6px 2px;
+  font-size:12.5px; transition:opacity .2s;
+}
+.suivi-ligne .puce{width:7px; height:7px; border-radius:50%; background:var(--encre-3)}
+.suivi-niveau{font-size:10px; color:var(--encre-3); letter-spacing:.06em}
+.suivi-etat{color:var(--encre-2)}
+.suivi-ms{font-size:11px; color:var(--encre-3); text-align:right}
+
+/* Trois etats, trois lectures immediates. */
+.suivi-ligne.attente{opacity:.38}
+.suivi-ligne.encours .puce{
+  background:var(--cyan); animation:puce-bat 1s ease-in-out infinite;
+}
+@keyframes puce-bat{50%{opacity:.25}}
+.suivi-ligne.fini{opacity:1}
+/* Une source evitee par l'arret anticipe n'est pas en panne : c'est une
+   economie. Elle est barree, pas rougie. */
+.suivi-ligne.evitee{opacity:.42}
+.suivi-ligne.evitee .src-nom{text-decoration:line-through}
+
+@media (prefers-reduced-motion:reduce){
+  .fil{animation:none; border-top-color:var(--trait-neutre)}
+  .suivi-ligne.encours .puce{animation:none}
+}
+@media (max-width:820px){
+  .suivi-ligne{grid-template-columns:9px 1fr auto}
+  .suivi-niveau, .suivi-ms{display:none}
+}
+
 /* ================= TRI ET FILTRE DE TABLEAU ======================== */
 /* Un lot de 200 lignes triees une fois pour toutes est illisible : pour
    savoir « lesquels sont des domaines deja malveillants », il fallait

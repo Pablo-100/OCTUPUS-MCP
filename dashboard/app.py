@@ -161,6 +161,113 @@ async def _fichier(chemin: str, tlp: str) -> web.Response:
     return _json(resultat, 400 if "error" in resultat else 200)
 
 
+async def api_analyze_stream(request: web.Request) -> web.StreamResponse:
+    """Analyse un indicateur en rendant compte source par source.
+
+    Un spinner generique pendant vingt-cinq secondes ne dit rien :
+    l'analyste ignore si l'outil travaille, sur quoi, et pourquoi c'est
+    long. Ici chaque source se signale des qu'elle repond, avec son
+    statut, son verdict et le temps qu'elle a pris.
+
+    GET et non POST : EventSource ne sait faire que des GET. L'indicateur
+    passe donc en parametre d'URL, ce qui a un merite secondaire — le
+    lien est partageable, comme le reste du tableau de bord.
+
+    Tout passe par server.dispatch_stream() : memes gardes, meme ordre
+    d'interrogation, meme calcul de score. Seule l'observation change.
+    """
+    valeur = (request.query.get("ioc") or "").strip()
+    tlp = request.query.get("tlp", "CLEAR")
+    if not valeur:
+        return _json({"error": "Indicateur absent."}, 400)
+
+    outil, cle = _outil_pour(valeur, request.query.get("type") or "")
+    if outil is None:
+        return _json({"error": "Type d'indicateur non reconnu."}, 400)
+
+    reponse = web.StreamResponse(headers={
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-store",
+        # Sans cela, un proxy inverse tamponne le flux et l'interet
+        # disparait : tout arrive d'un coup, a la fin.
+        "X-Accel-Buffering": "no",
+    })
+    await reponse.prepare(request)
+
+    file: asyncio.Queue = asyncio.Queue()
+
+    async def emettre(nom: str, charge: dict) -> None:
+        bloc = (f"event: {nom}\n"
+                f"data: {json.dumps(charge, ensure_ascii=False, default=str)}\n\n")
+        await reponse.write(bloc.encode("utf-8"))
+
+    # Le rappel est synchrone (il est appele depuis la collecte) : il
+    # depose dans une file que la boucle ci-dessous vide au fil de l'eau.
+    def au_fil(evenement: dict) -> None:
+        file.put_nowait(evenement)
+
+    tache = asyncio.create_task(
+        mcp_server.dispatch_stream(outil, {cle: valeur, "tlp": tlp}, au_fil))
+
+    try:
+        while True:
+            vidage = asyncio.create_task(file.get())
+            fini, _ = await asyncio.wait(
+                {vidage, tache}, return_when=asyncio.FIRST_COMPLETED)
+
+            if vidage in fini:
+                await emettre("progress", vidage.result())
+                continue
+
+            vidage.cancel()
+            # La tache est finie : on purge ce qui reste en file avant de
+            # conclure, sinon les dernieres sources n'arriveraient jamais.
+            while not file.empty():
+                await emettre("progress", file.get_nowait())
+            break
+
+        resultat = await tache
+        await emettre("done", resultat)
+
+    except asyncio.CancelledError:
+        # Onglet ferme en cours d'analyse : on arrete proprement plutot
+        # que de laisser une analyse orpheline consommer du quota.
+        tache.cancel()
+        raise
+    except Exception as exc:
+        log.warning("Flux d'analyse interrompu : %s", type(exc).__name__)
+        try:
+            await emettre("failed", {"error": "Analyse interrompue.",
+                                     "detail": f"{type(exc).__name__}: {exc}"})
+        except Exception:
+            pass
+    finally:
+        if not tache.done():
+            tache.cancel()
+
+    await reponse.write_eof()
+    return reponse
+
+
+def _outil_pour(valeur: str, kind: str) -> tuple[str | None, str]:
+    """Outil MCP et nom d'argument correspondant a un indicateur."""
+    from config import IOCType
+    from tools import ioc_detector
+
+    detecte = kind or (ioc_detector.detect_type(valeur) or IOCType.UNKNOWN)
+    if hasattr(detecte, "value"):
+        detecte = detecte.value
+    table = {
+        "ip": ("threat_intel_check_ip", "ip"),
+        "domain": ("threat_intel_check_domain", "domain"),
+        "url": ("threat_intel_check_url", "url"),
+        "md5": ("threat_intel_check_hash", "hash"),
+        "sha1": ("threat_intel_check_hash", "hash"),
+        "sha256": ("threat_intel_check_hash", "hash"),
+    }
+    return table.get(str(detecte), (None, ""))
+
+
 async def api_file(request: web.Request) -> web.Response:
     corps = await _corps(request)
     chemin = str(corps.get("path", "")).strip()
@@ -330,6 +437,7 @@ def build_app() -> web.Application:
     app.router.add_get("/api/quotas", api_quotas)
     app.router.add_get("/api/selftest", api_selftest)
     app.router.add_post("/api/analyze", api_analyze)
+    app.router.add_get("/api/analyze-stream", api_analyze_stream)
     app.router.add_post("/api/file", api_file)
     app.router.add_post("/api/pcap", api_pcap)
     app.router.add_post("/api/static", api_static)

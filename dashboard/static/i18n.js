@@ -31,6 +31,8 @@
       "an.try": "Try:",
       "an.loading": "Querying sources…",
       "an.loadingSteps": "cache → local feeds → scraping → free APIs → rate-limited APIs",
+      "an.earlyStop": "Verdict established — {n} rate-limited call(s) avoided",
+      "an.notQueried": "not queried",
       "an.running": "Analysis in progress.",
       "an.done": "Analysis complete. Score {s} out of 100.",
 
@@ -456,6 +458,8 @@
       "an.try": "Essayer :",
       "an.loading": "Interrogation des sources…",
       "an.loadingSteps": "cache → feeds locaux → scraping → APIs libres → APIs à quota",
+      "an.earlyStop": "Verdict établi — {n} appel(s) à quota évité(s)",
+      "an.notQueried": "non interrogée",
       "an.running": "Analyse en cours.",
       "an.done": "Analyse terminée. Score {s} sur 100.",
 

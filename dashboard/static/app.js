@@ -433,16 +433,153 @@
 
       const btn = $("#btn-analyser"), zone = $("#zone-resultat");
       btn.disabled = true;
-      zone.innerHTML = chargement(T("an.loading"), T("an.loadingSteps"));
-      demarreChrono(zone, 25);
       annonce(T("an.running"));
 
-      const { data } = await appel("/api/analyze", { ioc: valeur, tlp: tlpActif });
-      arreteChrono();
-      afficheAnalyse(zone, data);
-      btn.disabled = false;
-      majStats();
+      const termine = (data) => {
+        arreteChrono();
+        afficheAnalyse(zone, data);
+        btn.disabled = false;
+        majStats();
+      };
+
+      // Chemin nominal : suivi en direct, source par source.
+      const direct = suivreAnalyse(zone, valeur, tlpActif, async (data) => {
+        if (data !== null) { termine(data); return; }
+        // Flux coupe : on retombe sur la route classique plutot que de
+        // laisser l'utilisateur devant un suivi fige.
+        zone.innerHTML = chargement(T("an.loading"), T("an.loadingSteps"));
+        termine((await appel("/api/analyze", { ioc: valeur, tlp: tlpActif })).data);
+      });
+
+      if (!direct) {
+        zone.innerHTML = chargement(T("an.loading"), T("an.loadingSteps"));
+        demarreChrono(zone, 25);
+        termine((await appel("/api/analyze", { ioc: valeur, tlp: tlpActif })).data);
+      }
     });
+  }
+
+  // ------------------------------------------------------------------
+  // Suivi en direct : une ligne par source, mise a jour au fil du flux
+  // ------------------------------------------------------------------
+  // Un spinner generique pendant vingt-cinq secondes ne dit rien. Ici
+  // l'analyste voit le plan d'interrogation, puis chaque source se
+  // renseigner : ce qui repond, ce qui vient du cache, ce qui manque de
+  // cle, et ce que ca coute en temps.
+  const TEINTE_STATUT = {
+    ok: "#ff8c42", not_found: "#00e5a0", unavailable: "#60738f",
+    no_key: "#60738f", blocked: "#ffb800",
+  };
+
+  function suivreAnalyse(zone, valeur, tlp, surFin) {
+    // EventSource n'existe pas partout, et un proxy peut couper le flux.
+    // Le repli POST garde l'outil utilisable ; il perd le direct, pas
+    // l'analyse.
+    if (typeof EventSource === "undefined") return false;
+
+    zone.innerHTML = `<div class="suivi" id="suivi">
+      <div class="suivi-tete">
+        <span class="fil"></span>
+        <strong id="suivi-titre">${esc(T("an.loading"))}</strong>
+        <span class="suivi-compte mono" id="suivi-compte"></span>
+      </div>
+      <div class="suivi-lignes" id="suivi-lignes"></div>
+    </div>`;
+
+    const lignes = $("#suivi-lignes", zone);
+    const compte = $("#suivi-compte", zone);
+    const titre = $("#suivi-titre", zone);
+    let attendues = 0, repondues = 0;
+
+    const url = "/api/analyze-stream?ioc=" + encodeURIComponent(valeur)
+              + "&tlp=" + encodeURIComponent(tlp);
+    const flux = new EventSource(url);
+    let abouti = false;
+
+    function ligne(nom) {
+      let el = $('[data-src="' + CSS.escape(nom) + '"]', lignes);
+      if (!el) {
+        el = document.createElement("div");
+        el.className = "suivi-ligne attente";
+        el.dataset.src = nom;
+        el.innerHTML = `<span class="puce"></span>
+          <span class="src-nom">${esc(nom)}</span>
+          <span class="suivi-niveau mono"></span>
+          <span class="suivi-etat"></span>
+          <span class="suivi-ms mono"></span>`;
+        lignes.appendChild(el);
+      }
+      return el;
+    }
+
+    flux.addEventListener("progress", (ev) => {
+      let e;
+      try { e = JSON.parse(ev.data); } catch (x) { return; }
+
+      if (e.phase === "plan") {
+        attendues = e.total;
+        // Toutes les sources apparaissent d'emblee, en attente : on voit
+        // le plan complet avant la premiere reponse.
+        (e.sources || []).forEach(s => {
+          const el = ligne(s.source);
+          $(".suivi-niveau", el).textContent = (s.level || "").toLowerCase();
+        });
+        compte.textContent = "0 / " + attendues;
+
+      } else if (e.phase === "level") {
+        (e.sources || []).forEach(s => {
+          ligne(s).classList.replace("attente", "encours");
+        });
+
+      } else if (e.phase === "source") {
+        repondues++;
+        const el = ligne(e.source);
+        el.className = "suivi-ligne fini";
+        const teinte = TEINTE_STATUT[e.status] || "#60738f";
+        $(".puce", el).style.background = teinte;
+        const etat = $(".suivi-etat", el);
+        etat.textContent = T("st." + e.status) || e.status;
+        etat.style.color = teinte;
+        $(".suivi-ms", el).textContent =
+          e.from_cache ? T("s.cache") : (e.ms != null ? e.ms + " ms" : "");
+        compte.textContent = repondues + " / " + attendues;
+
+      } else if (e.phase === "early_stop") {
+        titre.textContent = T("an.earlyStop", { n: e.saved });
+        // Les sources jamais interrogees ne restent pas en suspens : une
+        // ligne qui tourne indefiniment ferait croire a un blocage.
+        $$(".suivi-ligne.attente, .suivi-ligne.encours", lignes)
+          .forEach(el => {
+            el.className = "suivi-ligne evitee";
+            $(".suivi-etat", el).textContent = T("an.notQueried");
+          });
+      }
+    });
+
+    flux.addEventListener("done", (ev) => {
+      abouti = true;
+      flux.close();
+      let d;
+      try { d = JSON.parse(ev.data); } catch (x) { d = { error: T("c.unreadable") }; }
+      surFin(d);
+    });
+
+    flux.addEventListener("failed", (ev) => {
+      abouti = true;
+      flux.close();
+      let d;
+      try { d = JSON.parse(ev.data); } catch (x) { d = { error: T("c.unreadable") }; }
+      surFin(d);
+    });
+
+    flux.onerror = () => {
+      flux.close();
+      // Coupure avant la fin : on ne laisse pas l'utilisateur devant un
+      // suivi fige. On repasse par la route classique.
+      if (!abouti) surFin(null);
+    };
+
+    return true;
   }
 
   // ------------------------------------------------------------------
