@@ -29,6 +29,37 @@ TEMPORAIRE = config.CACHE_DIR / "recus"
 TAILLE_MAX_RECUE = 512 * 1024 * 1024        # 512 Mo
 
 
+def purger_recus() -> int:
+    """Efface les fichiers deposes qui trainent encore. Retourne le compte.
+
+    Le depot supprime chaque fichier dans un `finally` : le cas normal
+    est deja couvert. Mais un arret brutal — plantage, Ctrl+C pendant une
+    analyse, fermeture de session — court-circuite ce `finally`, et le
+    fichier reste sur le disque.
+
+    Or ce sont les fichiers de l'utilisateur : un installeur, une piece
+    jointe suspecte, un document confidentiel. Ils n'ont aucune raison de
+    survivre a l'analyse qui les a fait venir. On balaie donc au
+    demarrage, moment ou rien ne peut etre en cours de traitement.
+    """
+    if not TEMPORAIRE.exists():
+        return 0
+    efface = 0
+    for f in TEMPORAIRE.iterdir():
+        if not f.is_file():
+            continue
+        try:
+            f.unlink()
+            efface += 1
+        except OSError as exc:              # fichier verrouille : on insiste
+            log.warning("Depot residuel non efface (%s) : %s",
+                        f.name, type(exc).__name__)
+    if efface:
+        log.info("%d fichier(s) depose(s) restant(s) d'une session "
+                 "interrompue ont ete effaces.", efface)
+    return efface
+
+
 def _json(payload, status: int = 200) -> web.Response:
     return web.json_response(
         payload, status=status,

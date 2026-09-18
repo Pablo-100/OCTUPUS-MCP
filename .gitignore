@@ -9,6 +9,9 @@ data/
 !data/.gitkeep
 
 # ---- Cache chiffre + journaux ----
+# Fichiers deposes par le navigateur : ce sont les fichiers de
+# l'utilisateur, ils transitent puis disparaissent.
+cache/recus/
 cache/*.db
 cache/*.db-wal
 cache/*.db-shm

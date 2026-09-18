@@ -62,3 +62,44 @@ def test_aucun_secret_n_est_versionne():
         assert nom not in suivis, nom + " ne doit jamais etre versionne"
     assert ".env.example" in suivis, \
         "le gabarit sans valeur, lui, doit etre fourni"
+
+
+def test_les_fichiers_deposes_ne_sont_jamais_versionnes():
+    """Un fichier depose est celui de l'utilisateur, pas du projet.
+
+    Le depot local ecrit dans cache/recus/ le temps de l'analyse. Rien ne
+    l'excluait du depot : analyser une piece jointe confidentielle puis
+    faire `git add -A` l'aurait versionnee.
+    """
+    lignes = {l.strip() for l in
+              (RACINE / ".gitignore").read_text(encoding="utf-8").splitlines()}
+    assert "cache/recus/" in lignes
+
+
+def test_un_depot_interrompu_ne_laisse_rien_derriere(tmp_path, monkeypatch):
+    """Le `finally` du depot couvre le cas normal, pas l'arret brutal.
+
+    Un Ctrl+C pendant une analyse, un plantage, une fin de session : le
+    fichier reste. Il est balaye au demarrage suivant, moment ou rien ne
+    peut etre en cours de traitement.
+    """
+    from dashboard import routes_pro
+
+    monkeypatch.setattr(routes_pro, "TEMPORAIRE", tmp_path / "recus")
+    (tmp_path / "recus").mkdir()
+    (tmp_path / "recus" / "1234_piece_jointe.exe").write_bytes(b"MZ residuel")
+    (tmp_path / "recus" / "5678_capture.pcap").write_bytes(b"residuel")
+
+    assert routes_pro.purger_recus() == 2
+    assert not list((tmp_path / "recus").iterdir()), \
+        "aucun fichier de l'utilisateur ne doit survivre au redemarrage"
+
+    # Un dossier absent n'est pas une anomalie : rien n'a jamais ete depose.
+    monkeypatch.setattr(routes_pro, "TEMPORAIRE", tmp_path / "jamais")
+    assert routes_pro.purger_recus() == 0
+
+
+def test_le_balayage_est_branche_au_demarrage():
+    """Une fonction de purge que personne n'appelle ne purge rien."""
+    source = (RACINE / "dashboard/app.py").read_text(encoding="utf-8")
+    assert "purger_recus()" in source

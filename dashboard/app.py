@@ -471,6 +471,12 @@ def main() -> None:
     )
     mcp_server._startup_maintenance()
 
+    # Un fichier depose ne survit pas a l'analyse qui l'a fait venir. Le
+    # cas normal est traite a la fin de chaque depot ; ce balayage
+    # rattrape les arrets brutaux, ou le `finally` n'a pas eu lieu.
+    from dashboard.routes_pro import purger_recus
+    purger_recus()
+
     inventaire = source_manager.source_inventory()
     url = f"http://{HOTE}:{PORT}"
     print(f"""
