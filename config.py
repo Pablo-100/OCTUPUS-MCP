@@ -103,6 +103,12 @@ SOURCE_WEIGHTS = {
     # Age d'enregistrement : un signal reel, jamais probant seul.
     # Millions de domaines legitimes crees chaque mois.
     "rdap": 10,
+    # Seul signal RELATIONNEL du projet : une resolution vers une
+    # adresse repertoriee est un fait dur, independant de toute liste
+    # ou le domaine figurerait. Ce poids est CONDITIONNEL aux quatre
+    # garde-fous documentes dans tools/apis/passivedns.py ; sans l'un
+    # d'eux il retomberait a 7.
+    "passivedns": 12,
     "talos": 8,
     "ipvoid": 8,
     "hybrid_analysis": 8,
@@ -316,6 +322,10 @@ RATE_LIMITS = {
     # interdisent l'interrogation en masse. Une requete par indicateur,
     # espacee de trois secondes, y repond sans ambiguite.
     "rdap": RateLimit(per_minute=20, min_interval_s=3.0),
+    # Quota inconnu : l'API publique de Mnemonic n'en annonce aucun
+    # dans ses en-tetes. On se tient loin de toute limite plausible
+    # plutot que de la decouvrir en la heurtant.
+    "passivedns": RateLimit(per_minute=10, min_interval_s=4.0),
     # Redaction externe : mesure sur le palier gratuit d'apinex.bond,
     # deux requetes rapprochees sur trois repartent en HTTP 429. Le
     # defaut de 0,5 s gaspillait donc une analyse sur deux. La narration

@@ -392,3 +392,61 @@ def exploitdb_lookup(cve_ids: list[str]) -> list[dict]:
             out.append({"cve": str(cve).upper(), "exploit_count": len(ids),
                         "exploitdb_ids": ids[:5]})
     return out
+
+
+# ---------------------------------------------------------------------
+# Classement cure d'une adresse — pour la correlation d'infrastructure
+# ---------------------------------------------------------------------
+# Garde-fou (c) du connecteur passive DNS : seules les sources CUREES
+# servent de reference. Ce sont des listes verifiees a la main, pas de la
+# reputation brute : une adresse « mal notee » ne suffit pas, il faut
+# qu'elle soit REPERTORIEE.
+#
+# La consultation est purement locale : aucun cout reseau, aucune
+# divulgation. Correler contre des API distantes aurait multiplie les
+# requetes par le nombre d'adresses historiques d'un domaine.
+FEEDS_CURES = ("feodo", "spamhaus")
+
+
+def classement_cure(adresse: str) -> dict | None:
+    """Cette adresse est-elle repertoriee par un feed cure ?
+
+    Retourne la source, un detail lisible et la date d'observation quand
+    le feed la fournit — cette date sert au garde-fou de chevauchement
+    temporel. Retourne None si l'adresse n'est repertoriee nulle part.
+    """
+    from tools.apis.base import parse_date
+
+    # Feodo : serveurs de commande et controle, une entree par adresse.
+    table = FEODO.get()
+    if table:
+        fiche = table.get(adresse)
+        if fiche:
+            famille = fiche.get("malware") or "famille non precisee"
+            etat = (fiche.get("status") or "").lower()
+            return {
+                "source": "feodo",
+                "detail": (f"serveur de commande et controle {famille}"
+                           + (" (actif)" if "online" in etat else "")),
+                # Un C2 encore en ligne n'a pas de date de fin : on prend
+                # la derniere activite connue, ou la premiere observation.
+                "observed_at": parse_date(fiche.get("last_online")
+                                          or fiche.get("first_seen")),
+            }
+
+    # Spamhaus DROP : plages entierement compromises. Le feed ne date pas
+    # ses entrees ; c'est la date du fichier qui fait foi.
+    nets = SPAMHAUS.get()
+    if nets:
+        try:
+            addr = ipaddress.ip_address(adresse)
+        except ValueError:
+            return None
+        for net, label in nets:
+            if addr.version == net.version and addr in net:
+                return {
+                    "source": "spamhaus",
+                    "detail": f"plage {net} declaree entierement compromise",
+                    "observed_at": SPAMHAUS.observed_at(),
+                }
+    return None
