@@ -368,3 +368,29 @@ def test_la_garantie_et_la_couverture_sont_habillees():
         assert re.search(r"\." + classe + r"(?![\w-])", css), \
             f".{classe} n'a aucune regle"
 
+# =====================================================================
+# Changement de langue : ce qui est a l'ecran doit suivre
+# =====================================================================
+def test_les_resultats_affiches_suivent_la_langue(app_js):
+    """Le branchement de la langue le promet en commentaire depuis le
+    debut ; seules Session et Sources le tenaient. Un verdict, un
+    rapport de fichier, un lot ou un diagnostic restaient dans la langue
+    de leur fabrication."""
+    assert "function rejouerRendus()" in app_js
+    for surface in ("aRefaire.analyse", "aRefaire.fichier",
+                    "aRefaire.masse", "aRefaire.diagnostic"):
+        assert surface in app_js, f"{surface} : cette vue ne se refait pas"
+
+    rappel = app_js.split("P().brancherLangue(")[1].split("});")[0]
+    assert "rejouerRendus()" in rappel,         "le rejeu doit etre declenche par le changement de langue"
+
+
+def test_le_rejeu_ne_relance_aucune_analyse(app_js):
+    """Changer de langue n'est pas relancer le travail : le diagnostic
+    sort du reseau, le verdict interroge vingt-six sources."""
+    peindre = app_js.split("function peindre()")[1].split("\n    }")[0]
+    for interdit in ("appel(", "fetch(", "await "):
+        assert interdit not in peindre,             f"peindre() ne doit rien demander au serveur ({interdit})"
+
+    rejeu = app_js.split("aRefaire.analyse = ")[1].split("};")[0]
+    assert "annonce(" not in rejeu and "scrollIntoView" not in rejeu,         "le rejeu ne reannonce pas et ne fait pas defiler la page"

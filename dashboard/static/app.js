@@ -382,6 +382,23 @@
     return { html, id, score: v.score, couleur: b.c };
   }
 
+  // ------------------------------------------------------------------
+  // Reconstruction dans une autre langue
+  // ------------------------------------------------------------------
+  // On retient de quoi REFAIRE chaque rendu, jamais le HTML produit : ce
+  // HTML porte la langue dans laquelle il a ete fabrique. Sans cela, un
+  // changement de langue laissait a l'ecran un verdict, un rapport de
+  // fichier ou un lot dans l'ancienne — alors que le branchement de la
+  // langue promet en commentaire de tout reconstruire.
+  const aRefaire = {};
+
+  function rejouerRendus() {
+    Object.keys(aRefaire).forEach(cle => {
+      // Un rendu devenu impossible ne doit pas empecher les autres.
+      try { aRefaire[cle](); } catch (e) { delete aRefaire[cle]; }
+    });
+  }
+
   function afficheAnalyse(cible, d) {
     if (d.error) {
       cible.innerHTML = alerte("grave",
@@ -396,6 +413,15 @@
     if (cv) jauge(cv, r.score, r.couleur);
     annonce(T("an.done", { s: r.score }));
     cible.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+    // Le rejeu ne reannonce pas et ne fait pas defiler la page : on
+    // change de langue, on ne relance pas une analyse.
+    aRefaire.analyse = () => {
+      const n = rendVerdict(d);
+      cible.innerHTML = n.html;
+      const j = document.getElementById(n.id);
+      if (j) jauge(j, n.score, n.couleur);
+    };
   }
 
   // ------------------------------------------------------------------
@@ -662,6 +688,10 @@
     const html = window.OctupusFichiers.rendu(d, { esc, alerte, vide, bande });
     cible.innerHTML = html || vide(T("f.noResult"));
     cible.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    aRefaire.fichier = () => {
+      cible.innerHTML = window.OctupusFichiers.rendu(
+        d, { esc, alerte, vide, bande }) || vide(T("f.noResult"));
+    };
   }
 
   // ------------------------------------------------------------------
@@ -727,6 +757,7 @@
 
   /** Rendu commun a la liste collee et au fichier CSV. */
   function rendMasse(zone, data) {
+      aRefaire.masse = () => rendMasse(zone, data);
       if (data.error) {
         zone.innerHTML = alerte("grave",
           `<strong>${esc(data.error)}</strong>${data.detail ? "<br>" + esc(data.detail) : ""}`);
@@ -1069,52 +1100,61 @@
       return;
     }
 
-    const tout = data.echecs === 0;
-    let html = `
-      <div class="bilan ${tout ? "bilan-ok" : "bilan-ko"}">
-        <svg viewBox="0 0 20 20" aria-hidden="true">${tout ? ICONE.ok : ICONE.echec}</svg>
-        <div>
-          <strong>${tout ? T("di.allPass") : T("di.someFail", { n: data.echecs })}</strong>
-          <span>${T("di.summary", { r: data.reussis, t: data.total, w: data.avertissements ? " · " + data.avertissements + " " + T("di.alerts") : "", d: data.duree_s })}</span>
-        </div>
-        <div class="bilan-chiffres">
-          <div><b style="color:#00e5a0">${data.reussis}</b><span>${T("di.passed")}</span></div>
-          <div><b style="color:${data.avertissements ? "#ffb800" : "var(--encre-3)"}">${data.avertissements}</b><span>${T("di.alerts")}</span></div>
-          <div><b style="color:${data.echecs ? "#ff4757" : "var(--encre-3)"}">${data.echecs}</b><span>${T("di.failed")}</span></div>
-          <div><b style="color:#00d4ff">${data.contexte.sources_pretes}/${data.contexte.sources}</b><span>${T("di.sources")}</span></div>
-        </div>
-      </div>`;
+    // Peindre est separe de lancer : le diagnostic doit pouvoir etre
+    // refait dans une autre langue sans etre RELANCE — les controles
+    // sortent du reseau, on ne les repasse pas pour un libelle.
+    function peindre() {
+      const tout = data.echecs === 0;
+      let html = `
+        <div class="bilan ${tout ? "bilan-ok" : "bilan-ko"}">
+          <svg viewBox="0 0 20 20" aria-hidden="true">${tout ? ICONE.ok : ICONE.echec}</svg>
+          <div>
+            <strong>${tout ? T("di.allPass") : T("di.someFail", { n: data.echecs })}</strong>
+            <span>${T("di.summary", { r: data.reussis, t: data.total, w: data.avertissements ? " · " + data.avertissements + " " + T("di.alerts") : "", d: data.duree_s })}</span>
+          </div>
+          <div class="bilan-chiffres">
+            <div><b style="color:#00e5a0">${data.reussis}</b><span>${T("di.passed")}</span></div>
+            <div><b style="color:${data.avertissements ? "#ffb800" : "var(--encre-3)"}">${data.avertissements}</b><span>${T("di.alerts")}</span></div>
+            <div><b style="color:${data.echecs ? "#ff4757" : "var(--encre-3)"}">${data.echecs}</b><span>${T("di.failed")}</span></div>
+            <div><b style="color:#00d4ff">${data.contexte.sources_pretes}/${data.contexte.sources}</b><span>${T("di.sources")}</span></div>
+          </div>
+        </div>`;
 
-    if (!data.en_ligne) {
-      html += alerte("attention",
-        T("di.offline"));
+      if (!data.en_ligne) {
+        html += alerte("attention",
+          T("di.offline"));
+      }
+
+      data.groupes.forEach(g => {
+        const ko = g.controles.filter(c => c.etat === "echec").length;
+        html += `<div class="bloc diag-groupe">
+          <h3>${esc(g.titre)}
+            <span class="compte ${ko ? "ko" : "ok"}">${g.controles.length - ko}/${g.controles.length}</span>
+          </h3>
+          <p class="diag-sous">${esc(g.sous_titre)}</p>`;
+        g.controles.forEach(c => {
+          const t = TEINTE[c.etat];
+          html += `<div class="diag-ligne">
+            <svg class="diag-icone" viewBox="0 0 20 20" style="color:${t}" aria-hidden="true">${ICONE[c.etat]}</svg>
+            <div class="diag-corps">
+              <div class="diag-tete">
+                <span class="diag-nom">${esc(c.nom)}</span>
+                <span class="diag-exig">${esc(c.exigence)}</span>
+              </div>
+              <p class="diag-detail">${esc(c.detail)}</p>
+            </div>
+            ${c.mesure ? `<span class="diag-mesure" style="color:${t}">${esc(c.mesure)}</span>` : ""}
+          </div>`;
+        });
+        html += "</div>";
+      });
+
+      zone.innerHTML = html;
     }
 
-    data.groupes.forEach(g => {
-      const ko = g.controles.filter(c => c.etat === "echec").length;
-      html += `<div class="bloc diag-groupe">
-        <h3>${esc(g.titre)}
-          <span class="compte ${ko ? "ko" : "ok"}">${g.controles.length - ko}/${g.controles.length}</span>
-        </h3>
-        <p class="diag-sous">${esc(g.sous_titre)}</p>`;
-      g.controles.forEach(c => {
-        const t = TEINTE[c.etat];
-        html += `<div class="diag-ligne">
-          <svg class="diag-icone" viewBox="0 0 20 20" style="color:${t}" aria-hidden="true">${ICONE[c.etat]}</svg>
-          <div class="diag-corps">
-            <div class="diag-tete">
-              <span class="diag-nom">${esc(c.nom)}</span>
-              <span class="diag-exig">${esc(c.exigence)}</span>
-            </div>
-            <p class="diag-detail">${esc(c.detail)}</p>
-          </div>
-          ${c.mesure ? `<span class="diag-mesure" style="color:${t}">${esc(c.mesure)}</span>` : ""}
-        </div>`;
-      });
-      html += "</div>";
-    });
-
-    zone.innerHTML = html;
+    peindre();
+    aRefaire.diagnostic = peindre;
+    const tout = data.echecs === 0;
     annonce(tout ? T("di.allPass") : T("di.someFail", { n: data.echecs }));
   }
 
@@ -1259,6 +1299,7 @@
       const vue = ($(".vue.active") || {}).id || "";
       if (vue === "vue-session") chargeSession();
       if (vue === "vue-sources") chargeSources();
+      rejouerRendus();
       majBandeauTlp();
       majStats();
     });
