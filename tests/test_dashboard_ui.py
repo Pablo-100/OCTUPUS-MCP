@@ -1,0 +1,122 @@
+"""Proprietes d'interface du tableau de bord, verifiees statiquement.
+
+Le tableau de bord est du DOM natif sans chaine de build : il n'y a pas
+de test unitaire JavaScript dans ce projet, et en introduire une suffirait
+a casser la propriete « zero bibliotheque externe » defendue en
+soutenance.
+
+Ces tests verifient donc les proprietes qui se lisent dans le source :
+qu'une regle existe, qu'un champ est cite, qu'une garantie n'a pas
+disparu. Le rendu reel est verifie a la main, par capture du DOM rendu,
+et le constat est consigne dans le message de commit.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+STATIQUE = Path(__file__).resolve().parent.parent / "dashboard" / "static"
+
+
+@pytest.fixture(scope="module")
+def detail() -> str:
+    return (STATIQUE / "detail.js").read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def app_js() -> str:
+    return (STATIQUE / "app.js").read_text(encoding="utf-8")
+
+
+# =====================================================================
+# Carte contexte
+# =====================================================================
+def test_carte_contexte_existe_et_est_exportee(detail):
+    assert "function contexte(" in detail
+    assert re.search(r"global\.OctupusDetail\s*=\s*\{[^}]*\bcontexte\b", detail, re.S)
+
+
+def test_chaque_valeur_de_contexte_cite_sa_source(detail):
+    """REQ-S-08 : une donnee affichee sans origine est une affirmation.
+
+    Le contexte ne participe pas au score, mais il oriente l'analyste :
+    « heberge chez Linode » doit pouvoir etre remonte a la source qui
+    l'affirme.
+    """
+    bloc = detail.split("function contexte(")[1].split("function memeFait")[0]
+    assert "origine-champ" in bloc, "aucune citation de source dans la carte"
+    assert "l.source" in bloc
+
+
+def test_etiquettes_otx_exclues_du_contexte(detail):
+    """Piege evite : `tags` n'a pas le meme sens selon la source.
+
+    Chez Shodan c'est une etiquette d'INFRASTRUCTURE (« cloud ») ; chez
+    OTX c'est une etiquette de PUBLICATION de menace (« trojan »). Les
+    afficher sur la meme ligne confondrait deux notions differentes.
+    """
+    bloc = detail.split("const SOURCES_TAGS")[1].split("\n")[0]
+    assert "shodan" in bloc
+    assert "otx" not in bloc, "les etiquettes OTX ne decrivent pas une infrastructure"
+
+
+def test_ports_cumules_et_non_choisis(detail):
+    """Un port vu par une seule source est un port ouvert : on additionne."""
+    assert re.search(r"const CUMULES\s*=\s*\[[^\]]*\"ports\"", detail)
+    assert re.search(r"const CUMULES\s*=\s*\[[^\]]*\"hostnames\"", detail)
+
+
+def test_divergence_entre_sources_montree_pas_masquee(detail):
+    """Deux sources qui se contredisent sur un ASN : c'est un signal."""
+    assert "divergent" in detail
+    assert "ctx.differs" in detail
+
+
+def test_contexte_place_apres_les_sources(app_js):
+    """Le contexte situe, il ne conclut pas : il ne precede pas le verdict."""
+    i_sources = app_js.index('T("s.title"')
+    i_contexte = app_js.index("D.contexte(")
+    assert i_contexte > i_sources, \
+        "la carte contexte ne doit pas preceder le bloc des sources"
+
+
+def test_contexte_visuellement_secondaire():
+    """Assume comme secondaire : fond plus sombre, texte en retrait."""
+    css = (STATIQUE / "app.css").read_text(encoding="utf-8")
+    assert ".bloc.contexte{" in css
+    bloc = css.split(".bloc.contexte{")[1].split("}")[0]
+    assert "background" in bloc, "la carte doit se distinguer d'un bloc normal"
+
+
+def test_libelles_contexte_traduits_dans_les_deux_langues():
+    src = (STATIQUE / "i18n.js").read_text(encoding="utf-8")
+    debut_fr = src.index("\n    fr: {")
+    en, fr = src[:debut_fr], src[debut_fr:]
+    for cle in ("ctx.title", "ctx.note", "ctx.differs"):
+        assert en.count(f'"{cle}":') == 1, f"{cle} : EN manquante ou dupliquee"
+        assert fr.count(f'"{cle}":') == 1, f"{cle} : FR manquante ou dupliquee"
+
+
+# =====================================================================
+# Garantie d'architecture : le dashboard n'invente aucun score
+# =====================================================================
+def test_aucun_recalcul_de_score_cote_client(app_js):
+    """Contrainte absolue : le score vient de correlator.py, point.
+
+    La seule arithmetique toleree sur un score est l'interpolation
+    d'animation de la jauge, qui part de 0 pour atteindre la valeur du
+    moteur sans jamais la modifier.
+    """
+    suspects = []
+    for n, ligne in enumerate(app_js.splitlines(), 1):
+        if "score" not in ligne:
+            continue
+        if re.search(r"score\s*[*/+-]\s*[0-9]", ligne) or \
+           re.search(r"[0-9]\s*[*/+-]\s*score\b", ligne):
+            suspects.append((n, ligne.strip()))
+
+    # L'easing de la jauge est le seul cas legitime, et il est commente.
+    restants = [(n, l) for n, l in suspects if "sortie cubique" not in l]
+    assert not restants, f"calcul de score cote client : {restants}"

@@ -266,6 +266,10 @@
     }
     html += "</div>";
 
+    // ---- Contexte d'infrastructure ----------------------------------
+    // Apres les sources, jamais avant : il situe, il ne conclut pas.
+    html += D.contexte(srcs);
+
     // ---- Corrections appliquees -------------------------------------
     if (d.score_adjustments && d.score_adjustments.length) {
       html += `<div class="bloc"><h3>${T("b.corrections")}</h3>`;

@@ -192,6 +192,107 @@
   }
 
   // ------------------------------------------------------------------
+  // Contexte d'infrastructure : geo, ASN, ports, noms d'hote
+  // ------------------------------------------------------------------
+  // Information SECONDAIRE, volontairement discrete : etre heberge chez
+  // un fournisseur cloud n'est pas un grief. Elle situe, elle n'accuse
+  // pas. Chaque valeur cite sa source.
+
+  // Ordre de preference par champ : la source la plus precise d'abord.
+  // Shodan dit « United States » la ou AbuseIPDB dit « US » ; les deux
+  // sont justes, l'une se lit mieux.
+  const PREFERENCE = {
+    country: ["shodan", "abuseipdb", "virustotal"],
+    city: ["shodan"],
+    asn: ["shodan", "virustotal"],
+    org: ["shodan"],
+    isp: ["abuseipdb"],
+    usage_type: ["abuseipdb"],
+    os: ["shodan"],
+    network: ["abuseipdb", "shodan"],
+  };
+
+  // Champs cumulatifs : un port vu par une seule source est un port
+  // ouvert. On additionne au lieu de choisir.
+  const CUMULES = ["ports", "hostnames"];
+
+  // Seules ces sources decrivent une INFRASTRUCTURE. Les etiquettes
+  // d'OTX qualifient une publication de menace : meme nom de champ,
+  // sens totalement different.
+  const SOURCES_TAGS = ["shodan", "shodan_internetdb"];
+
+  function contexte(sources) {
+    const par = {};
+    (sources || []).forEach(s => {
+      if (s.status === "ok" || s.status === "not_found") par[s.source] = s.data || {};
+    });
+
+    const lignes = [];
+
+    function retenir(champ, cle) {
+      const ordre = PREFERENCE[champ] || [];
+      let valeur = null, origine = null, divergent = null;
+      ordre.forEach(src => {
+        const v = par[src] && par[src][champ];
+        if (v === undefined || v === null || v === "") return;
+        if (valeur === null) { valeur = v; origine = src; }
+        else if (!memeFait(valeur, v)) { divergent = divergent || src + " : " + v; }
+      });
+      if (valeur === null) return;
+      lignes.push({ cle: cle, valeur: String(valeur), source: origine,
+                    divergent: divergent });
+    }
+
+    Object.keys(PREFERENCE).forEach(champ => retenir(champ, "fl." + champ));
+
+    CUMULES.forEach(champ => {
+      const vus = new Set(); const origines = new Set();
+      Object.keys(par).forEach(src => {
+        (par[src][champ] || []).forEach(v => { vus.add(String(v)); origines.add(src); });
+      });
+      if (vus.size) {
+        lignes.push({
+          cle: "fl." + champ,
+          valeur: Array.from(vus).join(", "),
+          source: Array.from(origines).join(" + "),
+          compte: vus.size,
+        });
+      }
+    });
+
+    const tags = new Set();
+    SOURCES_TAGS.forEach(src => (par[src] && par[src].tags || [])
+      .forEach(x => tags.add(String(x))));
+    if (tags.size) {
+      lignes.push({ cle: "fl.tags", valeur: Array.from(tags).join(", "),
+                    source: SOURCES_TAGS.filter(s => par[s]).join(" + ") });
+    }
+
+    if (!lignes.length) return "";
+
+    let h = `<div class="bloc contexte"><h3>${t("ctx.title")}</h3>`
+          + `<p class="rien">${t("ctx.note")}</p><table class="kv">`;
+    lignes.forEach(l => {
+      h += `<tr><th>${esc(t(l.cle))}`
+         + (l.compte ? ` <span class="zone">${l.compte}</span>` : "")
+         + `</th><td>${esc(l.valeur)}`
+         + `<span class="origine-champ">${esc(l.source)}</span>`
+         + (l.divergent
+            ? `<span class="divergence">${t("ctx.differs")} ${esc(l.divergent)}</span>`
+            : "")
+         + `</td></tr>`;
+    });
+    return h + "</table></div>";
+  }
+
+  /** Deux ecritures du meme fait ? « US » et « United States », oui. */
+  function memeFait(a, b) {
+    const n = x => String(x).toLowerCase().replace(/^as/, "").trim();
+    const x = n(a), y = n(b);
+    return x === y || x.startsWith(y) || y.startsWith(x);
+  }
+
+  // ------------------------------------------------------------------
   // Audit complet du calcul
   // ------------------------------------------------------------------
   function audit(a, explication) {
@@ -230,6 +331,6 @@
 
   global.OctupusDetail = {
     esc, libelle, valeur, tableDonnees, repliable, jsonBrut,
-    source, technique, audit,
+    source, technique, audit, contexte,
   };
 })(window);

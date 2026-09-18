@@ -739,6 +739,32 @@ a.tech-id:hover{background:rgba(168,85,247,.24)}
    defaut — fond clair, bordures systeme — au milieu d'un theme sombre.
    ==================================================================== */
 
+/* ================= CARTE CONTEXTE ================================== */
+/* Information secondaire, assumee comme telle : fond plus sombre, texte
+   en retrait. Elle situe l'indicateur, elle ne participe pas au verdict
+   — etre heberge chez un fournisseur cloud n'est pas un grief. */
+.bloc.contexte{
+  background:rgba(0,0,0,.2);
+  border-color:rgba(255,255,255,.055);
+}
+.bloc.contexte .kv th{color:var(--encre-3); font-weight:500}
+.bloc.contexte .kv td{color:var(--encre-2)}
+
+/* Chaque valeur porte sa source : sans elle, le contexte serait une
+   affirmation sans origine (REQ-S-08). */
+.origine-champ{
+  margin-left:9px; padding:1px 7px; border-radius:4px;
+  background:rgba(0,0,0,.35); border:1px solid var(--trait-neutre);
+  font-family:var(--mono); font-size:10px; color:var(--encre-3);
+  white-space:nowrap;
+}
+/* Deux sources qui se contredisent sur un ASN : c'est un signal, pas du
+   bruit. On le montre au lieu de choisir en silence. */
+.divergence{
+  display:block; margin-top:4px;
+  font-family:var(--mono); font-size:10.5px; color:var(--suspect);
+}
+
 /* ================= BANNIERE TLP ==================================== */
 /* Hors de .scene, donc jamais emportee par le defilement, et hors du
    formulaire, donc presente sur les six vues. C'est la seule information
