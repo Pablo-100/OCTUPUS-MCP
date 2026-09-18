@@ -34,6 +34,29 @@
   function annonce(txt) { $("#annonce").textContent = txt; }
 
   // ------------------------------------------------------------------
+  // Banniere TLP — la seule information qui reste visible quoi qu'il
+  // arrive. Elle est hors de la zone defilante et hors du formulaire :
+  // consulter une session ou exporter un bundle STIX sans avoir le
+  // niveau de classification sous les yeux n'est pas acceptable.
+  // ------------------------------------------------------------------
+  function majBandeauTlp() {
+    const bandeau = $("#bandeau-tlp");
+    if (!bandeau) return;
+    const restreint = tlpActif === "AMBER" || tlpActif === "RED";
+
+    bandeau.dataset.niveau = tlpActif;
+    $("#marque-tlp").textContent = "TLP:" + tlpActif;
+    // La phrase de portee commence par « TLP:XXX — », qui fait doublon
+    // avec la marque affichee juste a gauche. On ne duplique pas une cle
+    // pour autant : c'est une question d'affichage, reglee a l'affichage.
+    $("#portee-tlp").textContent =
+      T("tlp." + tlpActif.toLowerCase()).replace(/^TLP:\w+\s*[—-]\s*/, "");
+    $("#egress-tlp").textContent = T(restreint ? "tlp.egressOff" : "tlp.egressOn");
+    bandeau.setAttribute("aria-label",
+      T("tlp.scope") + " : TLP:" + tlpActif);
+  }
+
+  // ------------------------------------------------------------------
   // Fond : réseau de nœuds bioluminescent
   // ------------------------------------------------------------------
   function fond() {
@@ -390,6 +413,7 @@
       note.classList.toggle("avertit", restreint);
       note.dataset.i18n = "tlp." + tlpActif.toLowerCase();
       note.textContent = T(note.dataset.i18n);
+      majBandeauTlp();
     }));
 
     $$("#exemples button").forEach(b => b.addEventListener("click", () => {
@@ -860,9 +884,11 @@
       const vue = ($(".vue.active") || {}).id || "";
       if (vue === "vue-session") chargeSession();
       if (vue === "vue-sources") chargeSources();
+      majBandeauTlp();
       majStats();
     });
 
+    majBandeauTlp();
     fond();
     initAnalyse();
     initFichiers();

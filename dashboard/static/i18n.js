@@ -36,6 +36,9 @@
 
       // -- TLP
       "tlp.label": "TLP",
+      "tlp.egressOn": "egress allowed",
+      "tlp.egressOff": "egress blocked",
+      "tlp.scope": "Session classification",
       "tlp.clear": "TLP:CLEAR — every source will be queried.",
       "tlp.green": "TLP:GREEN — every source allowed, each request logged.",
       "tlp.amber": "TLP:AMBER — external sources blocked. Cache and local feeds only.",
@@ -450,6 +453,9 @@
       "an.done": "Analyse terminée. Score {s} sur 100.",
 
       "tlp.label": "TLP",
+      "tlp.egressOn": "sorties autorisées",
+      "tlp.egressOff": "sorties bloquées",
+      "tlp.scope": "Classification de la session",
       "tlp.clear": "TLP:CLEAR — toutes les sources seront interrogées.",
       "tlp.green": "TLP:GREEN — toutes les sources autorisées, chaque requête journalisée.",
       "tlp.amber": "TLP:AMBER — sources externes bloquées. Cache et feeds locaux uniquement.",

@@ -739,6 +739,55 @@ a.tech-id:hover{background:rgba(168,85,247,.24)}
    defaut — fond clair, bordures systeme — au milieu d'un theme sombre.
    ==================================================================== */
 
+/* ================= BANNIERE TLP ==================================== */
+/* Hors de .scene, donc jamais emportee par le defilement, et hors du
+   formulaire, donc presente sur les six vues. C'est la seule information
+   qui doit rester lisible quoi que fasse l'utilisateur. */
+.bandeau-tlp{
+  position:relative; z-index:2; flex:none;
+  display:flex; align-items:center; gap:14px;
+  height:34px; padding:0 20px;
+  background:#000;                       /* fond noir : convention FIRST */
+  border-bottom:1px solid var(--trait-neutre);
+  font-size:12.5px;
+}
+/* .coque occupait 100vh : la bannière lui prend sa hauteur. */
+.coque{height:calc(100vh - 34px)}
+
+.marque-tlp{
+  font-family:var(--mono); font-size:12px; font-weight:700;
+  letter-spacing:.11em; flex:none;
+}
+.portee-tlp{color:var(--encre-2); flex:1; min-width:0;
+            overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.egress-tlp{
+  font-family:var(--mono); font-size:10.5px; letter-spacing:.08em;
+  text-transform:uppercase; flex:none;
+  padding:2px 9px; border-radius:999px; border:1px solid currentColor;
+}
+
+/* Couleurs officielles du FIRST — reprises a l'identique. Un analyste
+   les reconnait ; les remplacer par notre cyan et notre violet ferait
+   joli et induirait en erreur. */
+.bandeau-tlp[data-niveau="CLEAR"] .marque-tlp{color:#ffffff}
+.bandeau-tlp[data-niveau="GREEN"] .marque-tlp{color:#33ff00}
+.bandeau-tlp[data-niveau="AMBER"] .marque-tlp{color:#ffc000}
+.bandeau-tlp[data-niveau="RED"]   .marque-tlp{color:#ff2b2b}
+
+.bandeau-tlp[data-niveau="CLEAR"] .egress-tlp{color:var(--encre-3)}
+.bandeau-tlp[data-niveau="GREEN"] .egress-tlp{color:#33ff00}
+.bandeau-tlp[data-niveau="AMBER"] .egress-tlp{color:#ffc000}
+.bandeau-tlp[data-niveau="RED"]   .egress-tlp{color:#ff2b2b}
+
+/* Un cloisonnement actif se voit de loin : le filet superieur passe a la
+   couleur du niveau. Restreint, il ne doit pas pouvoir etre manque. */
+.bandeau-tlp[data-niveau="AMBER"]{box-shadow:inset 0 3px 0 #ffc000}
+.bandeau-tlp[data-niveau="RED"]{box-shadow:inset 0 3px 0 #ff2b2b}
+
+@media (max-width:720px){
+  .portee-tlp{display:none}      /* la marque et l'egress priment */
+}
+
 /* ---------------- SELECTEUR DE LANGUE ---------------- */
 /* Controle segmente : les deux langues restent visibles cote a cote,
    l'active est designee par la teinte de marque (JS : .lang.actif). */

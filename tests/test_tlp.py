@@ -162,3 +162,72 @@ async def test_amber_ne_genere_aucune_requete_reseau(monkeypatch):
     externes = [r for r in report.results if int(r.level) >= 2]
     assert all(r.status in ("blocked", "no_key") for r in externes), \
         "toute source externe doit etre bloquee ou non configuree"
+
+
+# =====================================================================
+# Banniere TLP permanente — exigence d'interface, verifiee statiquement
+# =====================================================================
+# Le selecteur TLP vivait dans le formulaire d'analyse : invisible depuis
+# les cinq autres vues. Un analyste pouvait consulter une session ou
+# exporter un bundle STIX sans avoir le niveau de classification sous les
+# yeux. La banniere corrige cela et ne doit jamais repartir.
+from pathlib import Path
+
+_STATIQUE = Path(__file__).resolve().parent.parent / "dashboard" / "static"
+
+
+def test_banniere_tlp_presente_hors_zone_defilante():
+    """La banniere est dans le squelette, pas dans une vue.
+
+    Si elle se retrouvait dans .scene, elle disparaitrait au defilement ;
+    dans une vue, elle disparaitrait en changeant d'onglet.
+    """
+    page = (_STATIQUE / "index.html").read_text(encoding="utf-8")
+    assert 'id="bandeau-tlp"' in page
+    for element in ("marque-tlp", "portee-tlp", "egress-tlp"):
+        assert f'id="{element}"' in page, f"{element} absent de la banniere"
+
+    avant_coque = page.split('<div class="coque">')[0]
+    assert 'id="bandeau-tlp"' in avant_coque, \
+        "la banniere doit preceder .coque, sinon elle defile avec le contenu"
+
+
+def test_banniere_utilise_les_couleurs_officielles_du_first():
+    """TLP est une norme : ces teintes se reconnaissent, elles ne se
+    redecorent pas aux couleurs de la charte du projet."""
+    import re
+    css = (_STATIQUE / "app.css").read_text(encoding="utf-8").lower()
+    for niveau, couleur in (("green", "#33ff00"), ("amber", "#ffc000"),
+                            ("red", "#ff2b2b"), ("clear", "#ffffff")):
+        # L'espacement du selecteur est de la mise en forme, pas du
+        # comportement : le test ne doit pas casser sur un alignement.
+        motif = (r'\.bandeau-tlp\[data-niveau="%s"\]\s+\.marque-tlp\s*\{[^}]*%s'
+                 % (niveau, re.escape(couleur)))
+        assert re.search(motif, css),             f"TLP:{niveau.upper()} n'est pas rendu dans sa couleur officielle {couleur}"
+
+
+def test_niveaux_restreints_signales_visuellement():
+    """AMBER et RED ne doivent pas pouvoir etre manques."""
+    css = (_STATIQUE / "app.css").read_text(encoding="utf-8")
+    for niveau in ("AMBER", "RED"):
+        assert f'.bandeau-tlp[data-niveau="{niveau}"]{{box-shadow' in css, \
+            f"TLP:{niveau} n'a aucun marquage visuel renforce"
+
+
+def test_banniere_suit_le_selecteur_et_la_langue():
+    """Une banniere figee mentirait des le premier changement de niveau."""
+    app = (_STATIQUE / "app.js").read_text(encoding="utf-8")
+    assert "function majBandeauTlp" in app
+    # Appelee au demarrage, au changement de TLP, au changement de langue.
+    assert app.count("majBandeauTlp()") >= 3, \
+        "la banniere doit etre rafraichie a l'init, au TLP et a la langue"
+
+
+def test_libelles_de_banniere_traduits_dans_les_deux_langues():
+    import re
+    src = (_STATIQUE / "i18n.js").read_text(encoding="utf-8")
+    debut_fr = src.index("\n    fr: {")
+    en, fr = src[:debut_fr], src[debut_fr:]
+    for cle in ("tlp.egressOn", "tlp.egressOff", "tlp.scope"):
+        assert en.count(f'"{cle}":') == 1, f"{cle} : definition EN manquante ou dupliquee"
+        assert fr.count(f'"{cle}":') == 1, f"{cle} : definition FR manquante ou dupliquee"
