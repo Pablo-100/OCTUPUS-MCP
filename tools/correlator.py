@@ -99,7 +99,23 @@ def _deduplicate(results: list[SourceResult]) -> list[SourceResult]:
         current = best.get(r.source)
         if current is None or rang(r) > rang(current):
             best[r.source] = r
-    return list(best.values())
+    retenus = list(best.values())
+
+    # Deuxieme passe : deux NOMS de source peuvent designer le meme
+    # FOURNISSEUR (Shodan InternetDB est derive des scans de l'API Shodan).
+    # Les compter tous deux ferait peser deux fois une seule observation.
+    # Seules les reponses exploitables sont concernees : une source sans cle
+    # ou en panne ne vote pas, et doit rester visible dans le rapport.
+    def fournisseur(r: SourceResult) -> str:
+        return config.SOURCE_PROVIDERS.get(r.source, r.source)
+
+    gagnant: dict[str, SourceResult] = {}
+    for r in retenus:
+        if r.responded and (fournisseur(r) not in gagnant
+                            or rang(r) > rang(gagnant[fournisseur(r)])):
+            gagnant[fournisseur(r)] = r
+    return [r for r in retenus
+            if not r.responded or gagnant[fournisseur(r)] is r]
 
 
 def correlate(ioc: IOC, results: list[SourceResult]) -> Analysis:
@@ -123,11 +139,8 @@ def correlate(ioc: IOC, results: list[SourceResult]) -> Analysis:
         f = freshness_factor(r.observed_at, half_life)
 
         # Asymetrie : le silence d'une source specialisee ne prouve rien.
-        narrow_miss = (
-            r.status == Status.NOT_FOUND
-            and r.source in config.NARROW_COVERAGE_SOURCES
-        )
-        effective_w = w * config.NARROW_MISS_WEIGHT_FACTOR if narrow_miss else w
+        narrow_miss = r.narrow_miss
+        effective_w = r.effective_weight
 
         numerator += effective_w * s * f
         denominator += effective_w
@@ -171,10 +184,39 @@ def correlate(ioc: IOC, results: list[SourceResult]) -> Analysis:
     #     Sans elle, 8.8.8.8 — qui cumule des milliers de signalements
     #     errones — serait classe malveillant, et l'outil perdrait toute
     #     credibilite des la premiere demonstration.
-    allowlisted = (
-        (ioc.type == IOCType.IP and validators.is_allowlisted_ip(ioc.value))
-        or (ioc.type == IOCType.DOMAIN and validators.is_allowlisted_domain(ioc.value))
-    )
+    #
+    #     Deux niveaux (voir config.py) :
+    #       dure    resolveur public ou domaine majeur exact — le plafond
+    #               l'emporte sur tout, preuve comprise ;
+    #       souple  plage CDN / cloud partagee, ou sous-domaine d'un domaine
+    #               majeur — le plafond s'applique SAUF si une liste curee
+    #               designe formellement l'indicateur. Un C2 liste par Feodo
+    #               derriere une plage Cloudflare n'est pas un CDN anodin.
+    if ioc.type == IOCType.IP:
+        liste_dure = validators.is_hard_allowlisted_ip(ioc.value)
+        liste_souple = (not liste_dure) and validators.is_shared_infra_ip(ioc.value)
+    elif ioc.type == IOCType.DOMAIN:
+        liste_dure = validators.is_hard_allowlisted_domain(ioc.value)
+        liste_souple = ((not liste_dure)
+                        and validators.is_allowlisted_domain(ioc.value))
+    else:
+        liste_dure = liste_souple = False
+
+    preuve_probante = authoritative_hit is not None
+    allowlisted = liste_dure or (liste_souple and not preuve_probante)
+
+    if liste_souple and preuve_probante and score > config.ALLOWLIST_SCORE_CAP:
+        adjustments.append({
+            "rule": "allowlist_overridden_by_authoritative_source",
+            "before": round(score, 2),
+            "after": round(score, 2),
+            "source": authoritative_hit.source,
+            "reason": (
+                "Infrastructure partagee (CDN ou cloud) normalement plafonnee, "
+                f"mais {authoritative_hit.source} designe formellement "
+                "l'indicateur : le plafond n'est pas applique."
+            ),
+        })
     if allowlisted and score > config.ALLOWLIST_SCORE_CAP:
         adjustments.append({
             "rule": "allowlist_infrastructure",
@@ -232,13 +274,37 @@ def correlate(ioc: IOC, results: list[SourceResult]) -> Analysis:
     score = max(0.0, min(100.0, score))
 
     # ---- Confiance ---------------------------------------------------
-    attempted = [r for r in results if r.status != Status.BLOCKED]
-    total_weight = sum(float(r.weight) for r in attempted) or denominator
+    # Couverture = part du poids INTERROGE qui a effectivement repondu.
+    #
+    # « Interroge » exclut deux categories jamais sollicitees : les sources
+    # bloquees par le cloisonnement TLP et celles dont la cle est absente.
+    # Les compter au denominateur plafonnait la couverture a ~23 % pour qui
+    # n'a aucune cle — alors que rien n'avait ete tente. Seules les PANNES
+    # (source sollicitee, restee muette) abaissent la couverture, ce qui est
+    # exactement ce qu'elle doit mesurer.
+    #
+    # Le silence d'une source a couverture etroite est abattu au meme
+    # coefficient que dans le score : le compter plein ici et au quart
+    # ailleurs serait incoherent.
+    attempted = [r for r in results
+                 if r.status not in (Status.BLOCKED, Status.NO_KEY)]
+    # `denominator` somme deja le poids effectif des sources qui ont repondu ;
+    # il ne reste a ajouter que celles qui ont ete sollicitees SANS repondre.
+    muettes = sum(float(r.weight) for r in attempted if not r.responded)
+    total_weight = (denominator + muettes) or denominator
     coverage = min(1.0, denominator / total_weight)
 
+    # Concordance. Meme principe : le silence d'une liste specialisee n'est
+    # ni un accord ni un desaccord — il ne dit rien. Le compter comme un
+    # desaccord faisait chuter a 4 % la confiance d'un C2 actif confirme par
+    # Feodo, au seul motif que d'autres listes etroites ne le connaissaient
+    # pas (c'est leur role).
     verdict_malicious = score >= 50.0
-    agreeing = sum(1 for r in responding if r.malicious == verdict_malicious)
-    concordance = agreeing / len(responding)
+    votants = [r for r in responding if not r.narrow_miss]
+    if not votants:
+        votants = responding
+    agreeing = sum(1 for r in votants if r.malicious == verdict_malicious)
+    concordance = agreeing / len(votants)
 
     # Ampleur du faisceau. Un score de 85 fonde sur une seule source n'a pas
     # la valeur d'un score de 85 confirme par six sources concordantes, meme
@@ -275,7 +341,7 @@ def correlate(ioc: IOC, results: list[SourceResult]) -> Analysis:
     # ---- Tracabilite (REQ-S-08) --------------------------------------
     analysis.results = list(results)
     analysis.mitre_techniques = _collect_mitre(results)
-    analysis.__dict__["_computation"] = {
+    analysis._computation = {
         "formula": "100 * sum(wi*si*fi) / sum(wi), sur les sources ayant repondu",
         "numerator": round(numerator, 4),
         "denominator": round(denominator, 4),
@@ -331,7 +397,7 @@ def explain(analysis: Analysis) -> str:
     Sert a la fois au rapport et a la soutenance : le jury doit pouvoir
     refaire le calcul a la main.
     """
-    comp = analysis.__dict__.get("_computation")
+    comp = analysis._computation
     if not comp:
         return "Aucun calcul disponible : aucune source n'a repondu."
 
@@ -345,7 +411,9 @@ def explain(analysis: Analysis) -> str:
          f"actuelles faute de mieux ; le score n'en depend pas, la confiance si."
          if comp["undated_sources"] else
          "Fraicheur  : toutes les sources datent leur reponse."),
-        f"Demi-vie   : {comp['half_life_days']:.0f} jours",
+        ("Demi-vie   : aucune decroissance (une empreinte ne se perime pas)"
+         if not comp["half_life_days"] else
+         f"Demi-vie   : {comp['half_life_days']:.0f} jours"),
         "",
         "Contributions source par source :",
         f"  {'source':<22} {'poids':>6} {'score':>7} {'fraich.':>8} {'points':>9}",

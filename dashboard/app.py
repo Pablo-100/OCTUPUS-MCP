@@ -33,7 +33,7 @@ if str(RACINE) not in sys.path:
 
 import config  # noqa: E402
 import server as mcp_server  # noqa: E402
-from core import http_client, narrator, source_manager  # noqa: E402
+from core import http_client, narrator, source_manager, validators  # noqa: E402
 from core.rate_limiter import limiter  # noqa: E402
 from tools import feeds, mitre  # noqa: E402
 
@@ -42,6 +42,79 @@ log = logging.getLogger("octupus.dashboard")
 STATIQUE = Path(__file__).resolve().parent / "static"
 HOTE = "127.0.0.1"          # jamais 0.0.0.0 : le tableau de bord reste local
 PORT = 8420
+
+
+# ---------------------------------------------------------------------
+# Securite — « ecoute sur 127.0.0.1 » ne protege pas d'une page web
+# ---------------------------------------------------------------------
+# Ecouter sur le bouclage empeche un AUTRE POSTE de joindre le tableau de
+# bord ; cela n'empeche pas une page web ouverte dans le navigateur de
+# l'analyste de le faire — le navigateur est sur la machine. Deux attaques
+# classiques l'exploitent, et le tableau de bord, qui lit des fichiers du
+# poste et en ecrit, y etait expose :
+#
+#   * le DNS REBINDING : un site hostile fait pointer son nom vers 127.0.0.1,
+#     puis lit les reponses comme si elles etaient les siennes ;
+#   * le CSRF : une page envoie une requete « simple » (corps JSON declare
+#     text/plain, donc sans demande de permission prealable) qui declenche
+#     une action — ecrire un rapport sur un fichier existant, lancer des
+#     requetes consommant les cles d'API.
+#
+# Trois controles les ferment, chacun sans etat et sans jeton a distribuer.
+HOTES_AUTORISES = {"127.0.0.1", "localhost", "::1"}
+_METHODES_A_EFFET = {"POST", "PUT", "PATCH", "DELETE"}
+_TYPES_ACCEPTES = {"application/json", "multipart/form-data"}
+
+
+@web.middleware
+async def securite(request: web.Request, handler):
+    # 1. Le nom sous lequel on nous joint. Un site hostile rebinde SON nom :
+    #    l'en-tete Host porte alors ce nom, jamais 127.0.0.1 ni localhost.
+    if validators.hote_de(request.headers.get("Host", "")) not in HOTES_AUTORISES:
+        return _json({"error": "Hote non autorise : le tableau de bord n'est "
+                               "joignable que par 127.0.0.1 ou localhost."}, 403)
+
+    # 2. L'origine de la page qui emet la requete, quand le navigateur la
+    #    declare (toujours, sur une requete a effet venue d'une page).
+    origine = request.headers.get("Origin")
+    if origine is not None and origine != f"{request.scheme}://{request.host}":
+        return _json({"error": "Origine non autorisee."}, 403)
+
+    # Les navigateurs modernes declarent aussi la relation entre la page et
+    # la cible. Une requete vers l'API qui n'est pas du meme site est refusee,
+    # meme en lecture : une requete GET peut consommer du quota.
+    relation = request.headers.get("Sec-Fetch-Site")
+    if (relation not in (None, "same-origin", "none")
+            and request.path.startswith(("/api/", "/reports/"))):
+        return _json({"error": "Requete inter-sites refusee."}, 403)
+
+    # 3. Un corps declare text/plain est precisement ce qui evite la demande
+    #    de permission du navigateur. On n'accepte que ce que NOTRE page
+    #    envoie : du JSON, ou un formulaire de depot de fichier.
+    if request.method in _METHODES_A_EFFET:
+        if request.content_type not in _TYPES_ACCEPTES:
+            return _json({"error": "Type de contenu refuse : application/json "
+                                   "ou multipart/form-data attendu."}, 415)
+
+    return await handler(request)
+
+
+_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; "
+        "object-src 'none'; base-uri 'none'; form-action 'self'; "
+        "frame-ancestors 'none'")
+
+
+async def _entetes_securite(request: web.Request,
+                            response: web.StreamResponse) -> None:
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+    # La politique de contenu ne s'applique pas aux PDF : elle empecherait le
+    # lecteur integre du navigateur de les afficher.
+    if (response.content_type or "").startswith(("text/html", "application/json")):
+        response.headers.setdefault("Content-Security-Policy", _CSP)
 
 
 # ---------------------------------------------------------------------
@@ -367,11 +440,10 @@ async def api_report(request: web.Request) -> web.Response:
 
 async def api_report_download(request: web.Request) -> web.StreamResponse:
     """Sert un PDF deja genere, en restant confine au dossier reports/."""
-    nom = request.match_info.get("name", "")
-    cible = (config.REPORTS_DIR / nom).resolve()
     try:
-        cible.relative_to(config.REPORTS_DIR.resolve())
-    except ValueError:
+        cible = validators.confine_to(config.REPORTS_DIR,
+                                      request.match_info.get("name", ""))
+    except validators.ValidationError:
         raise web.HTTPForbidden(text="Chemin hors du dossier des rapports.")
     if not cible.is_file():
         raise web.HTTPNotFound(text="Rapport introuvable.")
@@ -431,7 +503,8 @@ async def _fermeture(app: web.Application) -> None:
 def build_app() -> web.Application:
     # Le depot local doit accepter un binaire de taille reelle.
     from dashboard.routes_pro import TAILLE_MAX_RECUE
-    app = web.Application(client_max_size=TAILLE_MAX_RECUE + 4 * 1024 * 1024)
+    app = web.Application(client_max_size=TAILLE_MAX_RECUE + 4 * 1024 * 1024,
+                          middlewares=[securite])
 
     app.router.add_get("/api/status", api_status)
     app.router.add_get("/api/quotas", api_quotas)
@@ -455,6 +528,7 @@ def build_app() -> web.Application:
     app.router.add_get("/", index)
     app.router.add_static("/static", STATIQUE, show_index=False)
     app.on_response_prepare.append(_sans_cache)
+    app.on_response_prepare.append(_entetes_securite)
 
     # Depot de fichier, liste collee et exports STIX/JSON/CSV
     from dashboard import routes_pro

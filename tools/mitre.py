@@ -8,9 +8,18 @@ trois sources de donnees factuelles, par ordre de priorite decroissante.
               L'auteur a explicitement associe la technique. L'information
               est DECLAREE, pas deduite.
 
-  PRIORITE 2  famille de malware (MalwareBazaar, ThreatFox, Hybrid
-              Analysis) mise en correspondance avec les techniques
-              documentees pour cette famille dans le bundle STIX officiel.
+  PRIORITE 2  rattachement par TABLE DE CORRESPONDANCE : une famille de
+              malware, une etiquette ou une categorie fournie par la source
+              (MalwareBazaar, AbuseIPDB, Feodo, OpenPhish...) est mise en
+              correspondance avec des techniques. Deux origines :
+                * la table du connecteur (etiquette ou categorie -> technique),
+                  ecrite par les developpeurs du projet ;
+                * le bundle STIX officiel : les techniques que MITRE
+                  documente pour la famille identifiee (voir
+                  ATTACKIndex.family_techniques), citees comme
+                  « mitre-stix:<famille> ».
+              Dans les deux cas la correspondance est citee avec sa source ;
+              ce n'est pas une observation sur l'indicateur lui-meme.
 
   PRIORITE 3  nature du service expose (Shodan / InternetDB). Un service
               de commande et controle sur un port connu SUGGERE une
@@ -27,6 +36,7 @@ from __future__ import annotations
 
 import json
 import logging
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
@@ -43,7 +53,11 @@ _TACTIC_FR = {
     "execution": "Execution",
     "persistence": "Persistance",
     "privilege-escalation": "Elevation de privileges",
+    # ATT&CK v18 a scinde « defense-evasion » en deux tactiques ; le bundle
+    # courant n'emploie plus que celles-ci, les anciens bundles l'ancien nom.
     "defense-evasion": "Contournement des defenses",
+    "stealth": "Furtivite",
+    "defense-impairment": "Alteration des defenses",
     "credential-access": "Acces aux identifiants",
     "discovery": "Decouverte",
     "lateral-movement": "Deplacement lateral",
@@ -54,6 +68,23 @@ _TACTIC_FR = {
 }
 
 
+def _sans_accents(texte: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", texte.lower())
+                   if unicodedata.category(c) != "Mn")
+
+
+_PHASE_DE = {_sans_accents(fr): en for en, fr in _TACTIC_FR.items()}
+
+
+def phase_de(libelle: str) -> str:
+    """Inverse de `_TACTIC_FR` : libelle francais -> phase STIX normalisee.
+
+    Un libelle inconnu est rendu tel quel, en minuscules et tirets : c'est deja
+    le nom STIX quand le bundle n'a pas de traduction."""
+    plat = _sans_accents(libelle)
+    return _PHASE_DE.get(plat, plat.replace(" ", "-"))
+
+
 class ATTACKIndex:
     """Index du bundle STIX officiel, charge une fois et garde en memoire."""
 
@@ -62,6 +93,9 @@ class ATTACKIndex:
         self.techniques: dict[str, dict] = {}
         self.groups_by_technique: dict[str, list[str]] = {}
         self.mitigations_by_technique: dict[str, list[str]] = {}
+        # Familles de malware et outils du bundle : nom ou alias (minuscule)
+        # -> techniques que MITRE leur attribue (relations « uses »).
+        self.techniques_by_family: dict[str, set[str]] = {}
         self.loaded = False
 
     @property
@@ -84,6 +118,7 @@ class ATTACKIndex:
         objects = bundle.get("objects", [])
         by_ref: dict[str, dict] = {}
         relationships: list[dict] = []
+        logiciels: dict[str, dict] = {}
 
         for obj in objects:
             otype = obj.get("type")
@@ -93,6 +128,9 @@ class ATTACKIndex:
             ref = obj.get("id")
             if ref:
                 by_ref[ref] = obj
+            if (otype in ("malware", "tool") and ref
+                    and not obj.get("revoked") and not obj.get("x_mitre_deprecated")):
+                logiciels[ref] = obj
             if otype != "attack-pattern" or obj.get("revoked") or obj.get("x_mitre_deprecated"):
                 continue
 
@@ -131,6 +169,13 @@ class ATTACKIndex:
                 name = source.get("name")
                 if name:
                     self.mitigations_by_technique.setdefault(target, []).append(name)
+            elif kind == "uses" and rel.get("source_ref") in logiciels:
+                logiciel = logiciels[rel["source_ref"]]
+                noms = {str(logiciel.get("name", "")).strip().lower()}
+                noms.update(str(a).strip().lower()
+                            for a in logiciel.get("x_mitre_aliases") or [])
+                for nom in noms - {""}:
+                    self.techniques_by_family.setdefault(nom, set()).add(target)
 
         for d in (self.groups_by_technique, self.mitigations_by_technique):
             for key in d:
@@ -139,6 +184,19 @@ class ATTACKIndex:
         self.loaded = True
         log.info("Bundle MITRE charge : %d techniques.", len(self.techniques))
         return True
+
+    def family_techniques(self, family: str) -> list[str]:
+        """Techniques que le bundle STIX attribue a une famille de malware.
+
+        Correspondance EXACTE sur le nom ou un alias (« Emotet », « Geodo ») :
+        un nom approximatif attacherait des techniques a la mauvaise famille,
+        ce qui orienterait l'analyste vers une fausse piste. Liste vide si la
+        famille est inconnue du bundle.
+        """
+        if not self.load():
+            return []
+        return sorted(self.techniques_by_family.get(
+            str(family or "").strip().lower(), ()))
 
     def get(self, technique_id: str) -> dict | None:
         if not self.load():
@@ -184,17 +242,59 @@ def index() -> ATTACKIndex:
 
 
 # Priorite du rattachement selon la source qui l'a fourni
+# Toute source qui fournit des techniques doit figurer ici : une source absente
+# retombe au niveau 3 (voir enrich), ce qui est prudent mais trompeur quand elle
+# a en fait une etiquette ou une categorie derriere sa technique.
 _PRIORITY = {
     "otx": 1,
+    # Etiquette, categorie ou famille fournie par la source -> technique
     "malwarebazaar": 2, "threatfox": 2, "hybrid_analysis": 2, "malpedia": 2,
     "feodo": 2, "urlhaus": 2, "cybercrimetracker": 2, "abuseipdb": 2,
-    "shodan_internetdb": 3, "shodan": 3, "greynoise": 3,
+    "openphish": 2, "phishtank": 2, "anyrun": 2,
+    # Signal indirect : service expose, balayage, liste noire
+    "shodan_internetdb": 3, "shodan": 3, "greynoise": 3, "dnsbl": 3,
+    "cape_sandbox": 3, "cisa_kev": 3,
 }
 _PRIORITY_LABEL = {
     1: "declare par la source (champ attack_ids)",
-    2: "documente pour la famille de malware identifiee",
-    3: "hypothese fondee sur le service expose",
+    2: ("documente pour la famille de malware, l'etiquette ou la categorie "
+        "fournie par la source (table de correspondance)"),
+    3: "hypothese fondee sur un signal indirect (service expose, balayage, liste noire)",
 }
+_PREFIXE_STIX = "mitre-stix:"
+
+
+def _priorite(source: str) -> int:
+    if source.startswith(_PREFIXE_STIX):
+        return 2        # les techniques que MITRE documente pour la famille
+    return _PRIORITY.get(source, 3)
+
+
+def family_techniques(family: str, *, limite: int = 15) -> list[str]:
+    """Techniques du bundle STIX pour une famille, plafonnees.
+
+    Une famille ancienne peut en cumuler une trentaine ; au-dela de quinze,
+    la liste cesse d'orienter l'analyste.
+    """
+    return index().family_techniques(family)[:limite]
+
+
+def ajouter_techniques_de_famille(raw: list[dict], familles: list[str]) -> list[dict]:
+    """Complete des techniques brutes avec celles que MITRE documente pour les
+    familles identifiees, chacune citee « mitre-stix:<famille> ».
+
+    Retourne une NOUVELLE liste ; une technique deja presente garde ses
+    sources et gagne celle-ci.
+    """
+    par_id = {str(t.get("id", "")).strip().upper(): dict(t, sources=list(t.get("sources", [])))
+              for t in raw}
+    for famille in dict.fromkeys(f for f in familles if f):
+        source = f"{_PREFIXE_STIX}{famille}"
+        for tid in family_techniques(famille):
+            entree = par_id.setdefault(tid, {"id": tid, "sources": []})
+            if source not in entree["sources"]:
+                entree["sources"].append(source)
+    return list(par_id.values())
 
 
 def enrich(raw_techniques: list[dict]) -> list[dict]:
@@ -211,7 +311,7 @@ def enrich(raw_techniques: list[dict]) -> list[dict]:
         if not tid:
             continue
         sources = item.get("sources", []) or []
-        priority = min((_PRIORITY.get(s, 3) for s in sources), default=3)
+        priority = min((_priorite(s) for s in sources), default=3)
 
         entry = {
             "id": tid,

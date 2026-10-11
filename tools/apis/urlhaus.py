@@ -1,19 +1,17 @@
 """URLhaus (abuse.ch) — URLs distribuant des malwares. Niveau 3, sans cle."""
 from __future__ import annotations
 
-import os
-
 from config import IOCType, SourceLevel
 from core.http_client import client
 from core.models import IOC, SourceResult
 from core.sanitizer import sanitize_text
 from core.tlp import TLPGate
-from tools.apis.base import Connector, parse_date
+from tools.apis.base import AbuseChConnector, parse_date
 
 BASE = "https://urlhaus-api.abuse.ch/v1"
 
 
-class URLhausConnector(Connector):
+class URLhausConnector(AbuseChConnector):
     name = "urlhaus"
     level = SourceLevel.FREE_API
     supports = {
@@ -22,12 +20,8 @@ class URLhausConnector(Connector):
     }
     weight = 20
     cost = 0
-
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
-        headers = {}
-        key = os.getenv("ABUSECH_AUTH_KEY")
-        if key:
-            headers["Auth-Key"] = key
+        headers = self.auth_headers
 
         if ioc.type == IOCType.URL:
             endpoint, field = f"{BASE}/url/", {"url": ioc.value}

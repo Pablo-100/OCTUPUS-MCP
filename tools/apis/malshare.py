@@ -65,7 +65,7 @@ class MalshareConnector(Connector):
                 return self.clean(
                     evidence=["MalShare : empreinte absente du depot."])
             if "invalid api key" in texte or "account" in texte:
-                return self.down("MalShare : cle refusee.")
+                return self.down("MalShare : cle refusee.", kind="auth_required")
             return self.down("MalShare : reponse inattendue.")
 
         if corps.get("ERROR") or corps.get("error"):

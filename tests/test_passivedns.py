@@ -213,7 +213,10 @@ def test_declarations_conformes_au_dossier():
     assert PassiveDNSConnector.weight == 12
     assert PassiveDNSConnector.cost == 0
     assert PassiveDNSConnector.level == SourceLevel.FREE_API
-    assert PassiveDNSConnector.supports == {IOCType.DOMAIN, IOCType.IP}
+    # Domaines seulement : pour une adresse, la « correlation » relisait le
+    # classement de cette meme adresse dans Feodo/Spamhaus — deja compte par
+    # ces feeds — et le presentait comme une preuve independante.
+    assert PassiveDNSConnector.supports == {IOCType.DOMAIN}
     assert config.SOURCE_WEIGHTS["passivedns"] == PassiveDNSConnector.weight
 
 

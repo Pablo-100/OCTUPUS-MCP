@@ -58,9 +58,9 @@ class AbuseIPDBConnector(Connector):
         )
 
         if res.status == 401:
-            return self.down("AbuseIPDB : cle API refusee.")
+            return self.down("AbuseIPDB : cle API refusee.", kind="auth_required")
         if res.status == 429:
-            return self.down("AbuseIPDB : quota journalier epuise (429).")
+            return self.down("AbuseIPDB : quota journalier epuise (429).", kind="quota_exceeded")
         if not res.ok:
             return self.down(res.error or "AbuseIPDB injoignable.")
 

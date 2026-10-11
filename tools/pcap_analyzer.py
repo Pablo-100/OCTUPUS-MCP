@@ -12,11 +12,10 @@ pyshark sert de repli lorsque tshark est installe et que le format resiste.
 from __future__ import annotations
 
 import logging
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import config
 from core import validators
 from tools.file_analyzer import FileAnalysisError, _human, _safe_path
 
@@ -35,6 +34,23 @@ _NOTABLE_PORTS = {
 _COMMON_PORTS = {80, 443, 53, 123, 22, 25, 587, 993, 995, 110, 143, 21}
 
 
+def entrelacer(*listes: list) -> list:
+    """Alterne les elements de plusieurs listes, sans doublon.
+
+    Quand le budget d'analyse est plus petit que le nombre d'indicateurs,
+    prendre « tout le premier groupe, puis le suivant » laisse les derniers
+    groupes sans aucun representant. Ici chaque categorie garde sa place.
+    """
+    vus: set = set()
+    sortie: list = []
+    for rang in range(max((len(l) for l in listes), default=0)):
+        for liste in listes:
+            if rang < len(liste) and liste[rang] not in vus:
+                vus.add(liste[rang])
+                sortie.append(liste[rang])
+    return sortie
+
+
 @dataclass
 class PcapExtraction:
     """Ce qu'une capture a livre, avant toute interrogation de source."""
@@ -43,6 +59,10 @@ class PcapExtraction:
     packet_count: int = 0
     duration_s: float = 0.0
     destination_ips: list[str] = field(default_factory=list)
+    # Adresses PUBLIQUES vues en source. Sur une capture prise cote victime,
+    # ce sont les attaquants : n'examiner que les destinations rendait tout
+    # le trafic entrant invisible.
+    source_ips: list[str] = field(default_factory=list)
     dns_queries: list[str] = field(default_factory=list)
     http_hosts: list[str] = field(default_factory=list)
     http_urls: list[str] = field(default_factory=list)
@@ -54,8 +74,13 @@ class PcapExtraction:
 
     def all_iocs(self) -> dict[str, list[str]]:
         domains = sorted(set(self.dns_queries) | set(self.http_hosts) | set(self.tls_sni))
+        # Destinations et sources ALTERNEES : les premieres sont triees par
+        # volume, les secondes sont les eventuels attaquants. Les mettre bout
+        # a bout, c'etait les repousser derriere des dizaines de destinations
+        # et hors du budget d'analyse.
+        ips = entrelacer(self.destination_ips, self.source_ips)
         return {
-            "ips": self.destination_ips,
+            "ips": ips,
             "domains": domains,
             "urls": self.http_urls,
         }
@@ -68,6 +93,7 @@ class PcapExtraction:
             "packets": self.packet_count,
             "capture_duration_s": round(self.duration_s, 1),
             "destination_ips": self.destination_ips,
+            "source_ips": self.source_ips,
             "dns_queries": self.dns_queries,
             "http_hosts": self.http_hosts,
             "http_urls": self.http_urls[:50],
@@ -125,6 +151,7 @@ def _extract_scapy(path: Path, out: PcapExtraction, max_packets: int) -> None:
 
     out.parser = "scapy"
     dest_ips: Counter = Counter()
+    src_ips: Counter = Counter()
     domains: set[str] = set()
     http_hosts: set[str] = set()
     http_urls: set[str] = set()
@@ -148,19 +175,20 @@ def _extract_scapy(path: Path, out: PcapExtraction, max_packets: int) -> None:
                 first_ts = ts if first_ts is None else min(first_ts, ts)
                 last_ts = ts if last_ts is None else max(last_ts, ts)
 
-            dst = None
+            dst = src = None
             if IP in pkt:
-                dst = pkt[IP].dst
-                pairs[(pkt[IP].src, dst)] += 1
+                src, dst = pkt[IP].src, pkt[IP].dst
+                pairs[(src, dst)] += 1
             elif IPv6 in pkt:
-                dst = pkt[IPv6].dst
-                pairs[(pkt[IPv6].src, dst)] += 1
-            if dst:
-                try:
-                    validators.assert_public_ip(dst)
-                    dest_ips[dst] += 1
-                except validators.ValidationError:
-                    pass  # trafic interne : pas un indicateur
+                src, dst = pkt[IPv6].src, pkt[IPv6].dst
+                pairs[(src, dst)] += 1
+            for adresse, compteur in ((dst, dest_ips), (src, src_ips)):
+                if adresse:
+                    try:
+                        validators.assert_public_ip(adresse)
+                        compteur[adresse] += 1
+                    except validators.ValidationError:
+                        pass  # trafic interne : pas un indicateur
 
             if UDP in pkt or TCP in pkt:
                 layer = pkt[UDP] if UDP in pkt else pkt[TCP]
@@ -179,16 +207,60 @@ def _extract_scapy(path: Path, out: PcapExtraction, max_packets: int) -> None:
                     pass
 
             if Raw in pkt:
-                payload = bytes(pkt[Raw].load)[:2048]
+                # 4 Ko : un ClientHello TLS moderne (extensions, cles
+                # post-quantiques) depasse largement les 2 Ko d'avant, et le
+                # nom de serveur peut se trouver apres.
+                payload = bytes(pkt[Raw].load)[:4096]
                 _scan_payload(payload, http_hosts, http_urls, sni)
 
     out.packet_count = count
     out.duration_s = (last_ts - first_ts) if (first_ts and last_ts) else 0.0
-    _finalize(out, dest_ips, domains, http_hosts, http_urls, sni, ports, pairs)
+    _finalize(out, dest_ips, domains, http_hosts, http_urls, sni, ports, pairs,
+              src_ips)
+
+
+def _nom_serveur_tls(charge: bytes) -> str | None:
+    """Extrait le Server Name Indication d'un ClientHello TLS, ou None.
+
+    Lecture directe de l'enregistrement, sans dependre de la couche TLS de
+    scapy : record 0x16, handshake 0x01, puis session, suites, compressions et
+    extensions, jusqu'a l'extension 0 (server_name). Toute lecture hors
+    bornes s'arrete sans erreur — la charge vient du reseau, donc d'un tiers.
+
+    Le tableau de bord annoncait des « noms TLS » extraits, mais cet ensemble
+    n'etait jamais alimente par le lecteur par defaut : tout le trafic
+    chiffre — l'essentiel du trafic moderne — restait sans nom.
+    """
+    n = len(charge)
+    if n < 43 or charge[0] != 0x16 or charge[5] != 0x01:
+        return None
+    try:
+        i = 5 + 4 + 2 + 32                       # en-tete, version, aleatoire
+        i += 1 + charge[i]                       # identifiant de session
+        i += 2 + int.from_bytes(charge[i:i + 2], "big")   # suites
+        i += 1 + charge[i]                       # methodes de compression
+        fin = min(n, i + 2 + int.from_bytes(charge[i:i + 2], "big"))
+        i += 2
+        while i + 4 <= fin:
+            type_ext = int.from_bytes(charge[i:i + 2], "big")
+            taille = int.from_bytes(charge[i + 2:i + 4], "big")
+            i += 4
+            if type_ext == 0 and taille >= 5:
+                # liste (2) | type (1) | longueur (2) | nom
+                longueur = int.from_bytes(charge[i + 3:i + 5], "big")
+                nom = charge[i + 5:i + 5 + longueur].decode("ascii", "ignore")
+                return nom.lower() if "." in nom else None
+            i += taille
+    except (IndexError, ValueError):
+        return None
+    return None
 
 
 def _scan_payload(payload: bytes, hosts: set, urls: set, sni: set) -> None:
     """Repere les en-tetes HTTP en clair et les noms TLS dans une charge."""
+    nom = _nom_serveur_tls(payload)
+    if nom:
+        sni.add(nom)
     try:
         text = payload.decode("utf-8", errors="ignore")
     except Exception:
@@ -214,6 +286,7 @@ def _extract_pyshark(path: Path, out: PcapExtraction, max_packets: int) -> None:
 
     out.parser = "pyshark"
     dest_ips: Counter = Counter()
+    src_ips: Counter = Counter()
     domains: set[str] = set()
     http_hosts: set[str] = set()
     http_urls: set[str] = set()
@@ -232,11 +305,13 @@ def _extract_pyshark(path: Path, out: PcapExtraction, max_packets: int) -> None:
                 if hasattr(pkt, "ip"):
                     dst = pkt.ip.dst
                     pairs[(pkt.ip.src, dst)] += 1
-                    try:
-                        validators.assert_public_ip(dst)
-                        dest_ips[dst] += 1
-                    except validators.ValidationError:
-                        pass
+                    for adresse, compteur in ((dst, dest_ips),
+                                              (pkt.ip.src, src_ips)):
+                        try:
+                            validators.assert_public_ip(adresse)
+                            compteur[adresse] += 1
+                        except validators.ValidationError:
+                            pass
                 if hasattr(pkt, "dns") and hasattr(pkt.dns, "qry_name"):
                     domains.add(str(pkt.dns.qry_name).rstrip(".").lower())
                 if hasattr(pkt, "http"):
@@ -264,13 +339,15 @@ def _extract_pyshark(path: Path, out: PcapExtraction, max_packets: int) -> None:
             pass
 
     out.packet_count = count
-    _finalize(out, dest_ips, domains, http_hosts, http_urls, sni, ports, pairs)
+    _finalize(out, dest_ips, domains, http_hosts, http_urls, sni, ports, pairs,
+              src_ips)
 
 
 def _finalize(out: PcapExtraction, dest_ips: Counter, domains: set,
               hosts: set, urls: set, sni: set, ports: Counter,
-              pairs: Counter) -> None:
+              pairs: Counter, src_ips: Counter | None = None) -> None:
     out.destination_ips = [ip for ip, _ in dest_ips.most_common(200)]
+    out.source_ips = [ip for ip, _ in (src_ips or Counter()).most_common(200)]
     out.dns_queries = sorted(d for d in domains if _valid_domain(d))[:200]
     out.http_hosts = sorted(h for h in hosts if _valid_domain(h))[:100]
     out.http_urls = sorted(urls)[:200]

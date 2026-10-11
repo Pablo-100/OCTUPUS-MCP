@@ -19,15 +19,23 @@ from dotenv import load_dotenv
 # ---------------------------------------------------------------------
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
-CACHE_DIR = BASE_DIR / "cache"
-REPORTS_DIR = BASE_DIR / "reports"
-LOGS_DIR = BASE_DIR / "logs"
+
+# Le .env est lu en premier : THREAT_INTEL_STATE_DIR peut y etre pose.
+load_dotenv(BASE_DIR / ".env")
+
+# Tout ce que le programme ECRIT (cache, quotas, rapports, journaux) vit sous
+# STATE_DIR. Par defaut c'est le dossier du projet ; THREAT_INTEL_STATE_DIR
+# permet de le deplacer. Les tests s'en servent pour ne jamais toucher au
+# cache ni au journal reels de l'analyste, et un deploiement partage peut y
+# mettre un dossier propre a chaque utilisateur.
+STATE_DIR = Path(os.getenv("THREAT_INTEL_STATE_DIR") or BASE_DIR).resolve()
+CACHE_DIR = STATE_DIR / "cache"
+REPORTS_DIR = STATE_DIR / "reports"
+LOGS_DIR = STATE_DIR / "logs"
 LOGO_PATH = BASE_DIR / "image" / "octupus-mark.png"
 
 for _d in (DATA_DIR, CACHE_DIR, REPORTS_DIR, LOGS_DIR):
     _d.mkdir(parents=True, exist_ok=True)
-
-load_dotenv(BASE_DIR / ".env")
 
 CACHE_DB_PATH = CACHE_DIR / "threat_cache.db"
 
@@ -76,6 +84,24 @@ CACHE_TTL_SECONDS = {
 }
 DEFAULT_CACHE_TTL = 24 * 3600
 SCRAPE_CACHE_TTL = 24 * 3600      # regle de scraping n.5 : 24 h minimum
+
+# Duree de vie d'un « inconnu de nos bases ».
+#
+# Un verdict POSITIF sur un malware reste vrai des semaines. Un verdict
+# NEGATIF, non : un echantillon frais est presque toujours inconnu des
+# moteurs pendant quelques heures, puis detecte. Memoriser ce « inconnu »
+# 30 jours (le TTL d'une empreinte) faisait passer pour sain, tout un mois,
+# un fichier que les bases connaissaient deja le lendemain. Le silence
+# expire donc beaucoup plus vite que l'accusation.
+NEGATIVE_CACHE_TTL_SECONDS = {
+    IOCType.IP: 1 * 3600,
+    IOCType.DOMAIN: 2 * 3600,
+    IOCType.URL: 2 * 3600,
+    IOCType.HASH_MD5: 6 * 3600,
+    IOCType.HASH_SHA1: 6 * 3600,
+    IOCType.HASH_SHA256: 6 * 3600,
+}
+DEFAULT_NEGATIVE_CACHE_TTL = 2 * 3600
 CACHE_RETENTION_DAYS = 90         # REQ-S-07 : purge automatique
 
 
@@ -143,14 +169,23 @@ SOURCE_WEIGHTS = {
 }
 DEFAULT_SOURCE_WEIGHT = 5
 
-# Demi-vies de fraicheur, en jours
+# Demi-vies de fraicheur, en jours. 0 = AUCUNE decroissance.
+#
+# Une adresse change de main en quelques jours, un domaine en quelques
+# semaines : une observation ancienne y perd sa valeur. Une EMPREINTE, non.
+# Un fichier detecte par 70 moteurs il y a un an est exactement aussi
+# malveillant aujourd'hui. Avec l'ancienne demi-vie de 90 jours, VirusTotal
+# a 70/72 et MalwareBazaar donnaient 75 a 90 jours, 17 a six mois et 4 a un
+# an : un malware connu et documente tombait au rang de « benin ». La
+# decroissance temporelle ne s'applique donc qu'a ce qui peut changer de
+# nature — jamais au contenu d'un fichier.
 FRESHNESS_HALF_LIFE_DAYS = {
     IOCType.IP: 3,
     IOCType.DOMAIN: 7,
     IOCType.URL: 7,
-    IOCType.HASH_MD5: 90,
-    IOCType.HASH_SHA1: 90,
-    IOCType.HASH_SHA256: 90,
+    IOCType.HASH_MD5: 0,
+    IOCType.HASH_SHA1: 0,
+    IOCType.HASH_SHA256: 0,
 }
 DEFAULT_HALF_LIFE_DAYS = 7
 
@@ -217,6 +252,21 @@ NARROW_COVERAGE_SOURCES = {
     # Un domaine ancien ne prouve rien : le silence de RDAP ne doit
     # pas peser plein au denominateur.
     "rdap",
+    # Passive DNS ne parle que lorsqu'un domaine a resolu vers une adresse
+    # REPERTORIEE. « Aucune correlation » n'est pas « domaine sain » : la
+    # plupart des domaines hostiles n'ont encore resolu vers rien de liste.
+    "passivedns",
+}
+
+# --- Un fournisseur, une voix ---
+#
+# Shodan InternetDB est derive des memes scans que l'API Shodan : compter
+# les deux, c'est compter deux fois la meme observation. Quand deux noms de
+# source designent le meme fournisseur, seul le verdict le plus informe
+# entre dans le calcul (voir tools/correlator._deduplicate).
+SOURCE_PROVIDERS = {
+    "shodan_internetdb": "shodan",
+    "shodan": "shodan",
 }
 NARROW_MISS_WEIGHT_FACTOR = 0.25
 
@@ -236,6 +286,21 @@ AUTHORITATIVE_SCORE_FLOOR = 75       # plancher sur le score final
 # Plafond applique aux infrastructures connues (anti faux positifs)
 ALLOWLIST_SCORE_CAP = 10
 
+# --- Liste blanche a DEUX niveaux ---
+#
+# 1. DURE : les resolveurs publics (8.8.8.8, 1.1.1.1...). Ils n'hebergent
+#    pas de commande et controle ; le plafond l'emporte sur tout, y compris
+#    sur une source probante.
+#
+# 2. SOUPLE : les plages d'infrastructure PARTAGEE (CDN, grands cloud). Elles
+#    servent a eviter les faux positifs — des milliers de sites legitimes y
+#    cohabitent — mais elles hebergent aussi une part enorme du phishing et
+#    des C2 derriere proxy. Le plafond s'y applique, SAUF si une liste curee
+#    (Feodo, URLhaus, Spamhaus...) designe formellement l'adresse : une
+#    plage Cloudflare listee par Feodo n'est plus « un CDN anodin ». Avec
+#    l'ancienne liste unique, 1,25 million d'adresses voyaient leur score
+#    ecrase a 10 quelle que soit la preuve (10 contre 93 pour la meme
+#    adresse hors de la plage).
 ALLOWLIST_IPS = {
     "8.8.8.8", "8.8.4.4",
     "1.1.1.1", "1.0.0.1",
@@ -245,11 +310,16 @@ ALLOWLIST_IPS = {
 ALLOWLIST_NETWORKS = [
     "8.8.8.0/24", "8.8.4.0/24",
     "1.1.1.0/24", "1.0.0.0/24",
-    "104.16.0.0/13",
-    "172.64.0.0/13",
-    "142.250.0.0/15",
-    "13.107.0.0/16",
 ]
+SHARED_INFRA_NETWORKS = [
+    "104.16.0.0/13",      # Cloudflare
+    "172.64.0.0/13",      # Cloudflare
+    "142.250.0.0/15",     # Google
+    "13.107.0.0/16",      # Microsoft
+]
+# Domaine exact : liste blanche dure. Sous-domaine (docs.google.com,
+# sites.google.com...) : souple, car ces plateformes hebergent du contenu
+# tiers dont une part est malveillante.
 ALLOWLIST_DOMAINS = {
     "google.com", "www.google.com", "cloudflare.com", "microsoft.com",
     "amazon.com", "apple.com", "github.com", "wikipedia.org",
@@ -296,7 +366,15 @@ class RateLimit:
 
 
 RATE_LIMITS = {
-    "virustotal": RateLimit(per_minute=4, per_day=500, min_interval_s=15.0),
+    # VirusTotal : 4 requetes par minute sur le palier gratuit. La
+    # fenetre glissante ci-dessus le garantit deja a elle seule. Le
+    # quart d'heure d'intervalle qui s'y ajoutait revenait a
+    # s'interdire toute rafale : la DEUXIEME analyse d'affilee
+    # attendait quinze secondes alors que le quota de la minute
+    # etait intact, et la cible de dix secondes par indicateur
+    # tombait pour cette seule raison. Une seconde de politesse
+    # suffit ; au-dela, c'est la fenetre qui decide.
+    "virustotal": RateLimit(per_minute=4, per_day=500, min_interval_s=1.0),
     "abuseipdb": RateLimit(per_day=1000, min_interval_s=0.2),
     "shodan": RateLimit(per_minute=60, min_interval_s=1.0),
     "otx": RateLimit(min_interval_s=0.1),
@@ -343,7 +421,7 @@ HTTP_MAX_REDIRECTS = 3       # revalides un par un (REQ-S-05)
 VERIFY_TLS = True            # contrainte absolue n.2 — jamais False
 
 SCRAPER_CONTACT = os.getenv("SCRAPER_CONTACT_EMAIL", "contact@example.edu")
-USER_AGENT = (f"MCP-ThreatIntel/1.0 (academic project ISET; "
+USER_AGENT = (f"MCP-ThreatIntel/1.0 (academic project TEK-UP; "
               f"contact: {SCRAPER_CONTACT})")
 
 # REQ-S-05 : plages interdites, verifiees AVANT toute requete
@@ -450,6 +528,14 @@ class APIKeys:
         default_factory=lambda: os.getenv("MAXMIND_LICENSE_KEY") or None)
     anthropic: str | None = field(
         default_factory=lambda: os.getenv("ANTHROPIC_API_KEY") or None)
+    # Cles qui etaient lues a la volee par os.getenv dans les connecteurs :
+    # elles echappaient donc a redact() et a l'inventaire des cles.
+    abusech: str | None = field(
+        default_factory=lambda: os.getenv("ABUSECH_AUTH_KEY") or None)
+    phishtank: str | None = field(
+        default_factory=lambda: os.getenv("PHISHTANK_APP_KEY") or None)
+    hybrid_analysis: str | None = field(
+        default_factory=lambda: os.getenv("HYBRID_ANALYSIS_API_KEY") or None)
 
     def available(self) -> dict[str, bool]:
         """Quelles sources a cle sont utilisables. Ne revele aucune valeur."""
@@ -461,6 +547,9 @@ class APIKeys:
             "greynoise": bool(self.greynoise),
             "malshare": bool(self.malshare),
             "maxmind": bool(self.maxmind_account and self.maxmind_license),
+            "abusech": bool(self.abusech),
+            "hybrid_analysis": bool(self.hybrid_analysis),
+            "phishtank": bool(self.phishtank),
         }
 
 
@@ -475,13 +564,10 @@ def redact(text: str) -> str:
     """
     if not text:
         return text
-    for value in (
-        API_KEYS.virustotal, API_KEYS.abuseipdb, API_KEYS.shodan,
-        API_KEYS.otx, API_KEYS.greynoise, API_KEYS.malshare,
-        API_KEYS.maxmind_license,
-        API_KEYS.anthropic,
-    ):
-        if value and len(value) >= 8:
+    # Tout champ de APIKeys, plus la cle du narrateur, relue a chaud : il peut
+    # etre reconfigure sans redemarrage.
+    for value in (*vars(API_KEYS).values(), os.getenv("NARRATOR_API_KEY")):
+        if isinstance(value, str) and len(value) >= 8:
             text = text.replace(value, "***REDACTED***")
     return text
 

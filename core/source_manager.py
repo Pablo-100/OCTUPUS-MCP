@@ -24,8 +24,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import config
-from config import IOCType, SourceLevel
-from core.models import IOC, SourceResult, Status
+from config import SourceLevel
+from core.models import IOC, SourceResult
 from core.tlp import TLPGate
 
 log = logging.getLogger("threat_intel.sources")
@@ -144,7 +144,16 @@ def _should_stop(results: list[SourceResult], candidates: list) -> bool:
     # A l'inverse, un faisceau de sources concordantes et propres suffit
     # aussi : inutile de bruler du quota VirusTotal pour confirmer un
     # verdict de benignite deja etabli.
-    if all(r.score == 0.0 for r in responding) and len(responding) >= 4:
+    #
+    # Mais « propres » doit vouloir dire quelque chose. Cinq listes
+    # specialisees qui ne connaissent pas une empreinte (MalwareBazaar,
+    # ThreatFox, URLhaus, CAPE, Malpedia) ne disent pas qu'elle est saine :
+    # elles disent qu'elle n'est pas dans LEUR liste. Comptees comme un
+    # consensus, elles arretaient la descente AVANT VirusTotal et l'empreinte
+    # de test EICAR, detectee par 66 moteurs sur 68, sortait « Benin 0/100 ».
+    # Il faut donc qu'au moins une source GENERALISTE ait repondu propre.
+    if (all(r.score == 0.0 for r in responding) and len(responding) >= 4
+            and any(not r.narrow_miss for r in responding)):
         return True
     return False
 
@@ -279,9 +288,8 @@ def _propagate_family(ioc: IOC, results: list[SourceResult]) -> None:
     if ioc.companions.get("malware_family"):
         return
     for r in results:
-        family = r.data.get("malware_family") or r.data.get("signature")
-        if family and str(family).lower() not in ("", "non attribuee", "inconnu"):
-            ioc.companions["malware_family"] = str(family)
+        if r.malware_family:
+            ioc.companions["malware_family"] = r.malware_family
             return
 
 

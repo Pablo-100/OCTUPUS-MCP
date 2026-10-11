@@ -28,7 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import config
-from config import IOCType, SourceLevel
+from config import SourceLevel
 from core import pipeline
 from core.models import Analysis, IOC
 from core.rate_limiter import limiter
@@ -107,14 +107,34 @@ class BulkResult:
         }
 
 
-def read_csv(path_str: str) -> tuple[list[IOC], list[dict]]:
+# Part minimale de lignes valides pour que le fichier soit tenu pour une
+# liste d'indicateurs. En dessous, les lignes rejetees ne sont PAS reproduites
+# dans la reponse : le fichier est du texte quelconque (notes, configuration,
+# code), et en renvoyer des extraits dans un message d'erreur revenait a lire
+# n'importe quel fichier texte du poste au client MCP — donc a la
+# conversation — alors que le projet promet qu'aucun contenu de fichier ne
+# sort.
+SEUIL_LISTE_INDICATEURS = 0.25
+
+
+def _non_reproduite(valeur: str) -> str:
+    return f"[ligne de {len(valeur)} caracteres, non reproduite]"
+
+
+def read_csv(path_str: str, *,
+             tlp: TLPLevel | None = None) -> tuple[list[IOC], list[dict]]:
     """Lit un CSV « type,valeur » et valide chaque ligne.
 
     Tolerant sur la forme : en-tete optionnel, colonne de type optionnelle
     (le type est alors detecte), separateur devine. Strict sur le fond :
     toute ligne invalide est rejetee avec son motif, jamais devinee.
+
+    `tlp` est un PLANCHER : une ligne classifiee plus haut que lui conserve
+    son niveau, une ligne moins classifiee le rejoint. Il ne peut jamais
+    declasser une ligne.
     """
     path = _safe_path(path_str)
+    plancher = tlp or TLPLevel.CLEAR
 
     # Le fichier doit d'abord etre du texte. Un binaire passe en CSV
     # produirait une avalanche de lignes rejetees plutot qu'un refus clair.
@@ -170,15 +190,14 @@ def read_csv(path_str: str) -> tuple[list[IOC], list[dict]]:
         if not raw_value or raw_value.startswith("#"):
             continue
 
-        tlp = TLPLevel.CLEAR
+        niveau = plancher
         if tlp_col is not None and len(row) > tlp_col and row[tlp_col].strip():
-            try:
-                tlp = TLPLevel.parse(row[tlp_col])
-            except ValueError:
-                pass
+            # Un niveau illisible ne se traite pas comme CLEAR : dans le doute,
+            # le plus restrictif (parse_prudent).
+            niveau = TLPLevel.strictest(niveau, TLPLevel.parse_prudent(row[tlp_col]))
 
         try:
-            ioc = ioc_detector.build(raw_value, tlp)
+            ioc = ioc_detector.build(raw_value, niveau)
         except validators.ValidationError as exc:
             rejected.append({"line": line_no, "value": raw_value[:120],
                              "reason": str(exc)})
@@ -195,16 +214,23 @@ def read_csv(path_str: str) -> tuple[list[IOC], list[dict]]:
     # code source serait trompeur — l'utilisateur croirait avoir analyse
     # quelque chose. Mieux vaut un refus explicite.
     if not iocs:
-        detail = ""
-        if rejected:
-            exemples = ", ".join(repr(r["value"][:40]) for r in rejected[:3])
-            detail = f" Premieres lignes refusees : {exemples}."
         raise FileAnalysisError(
             f"{path.name} ne contient aucun indicateur exploitable "
-            f"({len(rejected)} ligne(s) examinee(s)).{detail} "
+            f"({len(rejected)} ligne(s) examinee(s)). Par prudence, aucune "
+            "ligne n'est reproduite ici. "
             "Format attendu : un indicateur par ligne, ou des colonnes "
             "type,valeur[,tlp]."
         )
+
+    # Fichier peu ressemblant a une liste : on garde le decompte des rejets
+    # mais on ne renvoie pas le contenu des lignes.
+    examinees = len(iocs) + len(rejected)
+    if examinees and len(iocs) / examinees < SEUIL_LISTE_INDICATEURS:
+        for r in rejected:
+            r["value"] = _non_reproduite(r["value"])
+            # Le motif cite lui aussi la ligne (« Nom de domaine invalide :
+            # '<ligne>' ») : il est remplace, pas seulement la valeur.
+            r["reason"] = "ligne non reconnue comme un indicateur"
 
     return iocs, rejected
 
@@ -216,7 +242,14 @@ async def process(path_str: str, *, tlp: str | None = None,
     import time
     started = time.monotonic()
 
-    iocs, rejected = read_csv(path_str)
+    # Le niveau demande est lu AVANT la lecture du fichier : il sert de
+    # plancher a chaque ligne, et conditionne la validation des URL internes.
+    # Il etait auparavant applique APRES, en ecrasant le niveau propre a
+    # chaque ligne — or la couche MCP transmet toujours « CLEAR » par defaut,
+    # si bien qu'un CSV de lignes classifiees RED ou AMBER etait analyse comme
+    # CLEAR et interroge aupres de sources publiques.
+    plancher = TLPLevel.parse(tlp) if tlp else None
+    iocs, rejected = read_csv(path_str, tlp=plancher)
     result = BulkResult(source_file=str(Path(path_str).name),
                         total_rows=len(iocs) + len(rejected),
                         rejected=rejected)
@@ -235,10 +268,6 @@ async def process(path_str: str, *, tlp: str | None = None,
             "ont ete extraits d'un contenu heterogene et peuvent etre "
             "incidents plutot que suspects."
         )
-
-    if tlp:
-        level = TLPLevel.parse(tlp)
-        iocs = [IOC(value=i.value, type=i.type, tlp=level) for i in iocs]
 
     # La concurrence est volontairement basse : le rate limiter serialise
     # de toute facon les sources contraintes, et un parallelisme excessif

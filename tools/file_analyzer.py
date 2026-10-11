@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import hashlib
 import math
-import os
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,7 +33,10 @@ import config
 _MAGIC = [
     (b"MZ", "executable PE (Windows)", "application/x-dosexec"),
     (b"\x7fELF", "executable ELF (Linux)", "application/x-elf"),
-    (b"\xca\xfe\xba\xbe", "Mach-O universel (macOS)", "application/x-mach-binary"),
+    # 0xCAFEBABE est aussi l'en-tete d'une classe Java : la signature seule ne
+    # tranche pas, et l'affirmer Mach-O serait inexact.
+    (b"\xca\xfe\xba\xbe", "Mach-O universel (macOS) ou classe Java",
+     "application/x-mach-binary"),
     (b"%PDF", "document PDF", "application/pdf"),
     (b"PK\x03\x04", "archive ZIP (ou document Office/ODF)", "application/zip"),
     (b"Rar!\x1a\x07", "archive RAR", "application/x-rar"),
@@ -196,6 +198,24 @@ def _introuvable(path: Path) -> str:
     )
 
 
+def _normaliser_mime(head: bytes, mime: str) -> str:
+    """Ramene le type MIME de libmagic au vocabulaire du projet.
+
+    Les versions recentes de libmagic nomment un executable Windows
+    « application/vnd.microsoft.portable-executable » (les anciennes :
+    « application/x-dosexec »), et un ELF « x-pie-executable », « x-sharedlib »
+    ou « x-executable ». Le reste du code compare a « x-dosexec » et
+    « x-elf » : sur une machine a libmagic recent, l'analyse statique n'etait
+    plus declenchee pour un PE et la detection d'extension trompeuse
+    s'aveuglait. La signature des premiers octets tranche.
+    """
+    if head.startswith(b"MZ"):
+        return "application/x-dosexec"
+    if head.startswith(b"\x7fELF"):
+        return "application/x-elf"
+    return mime
+
+
 def _detect_type(head: bytes, path: Path) -> tuple[str, str]:
     """Identifie le vrai format par ses octets de tete.
 
@@ -208,7 +228,7 @@ def _detect_type(head: bytes, path: Path) -> tuple[str, str]:
         mime = magic.from_buffer(head, mime=True)
         label = magic.from_buffer(head)
         if mime:
-            return str(label)[:120], str(mime)
+            return str(label)[:120], _normaliser_mime(head, str(mime))
     except Exception:
         pass
 
@@ -239,7 +259,9 @@ _MAGIC_DECALES = [
     (0x8801, b"CD001", "image disque ISO 9660", "application/x-iso9660-image"),
     (0x9001, b"CD001", "image disque ISO 9660", "application/x-iso9660-image"),
     (257, b"ustar", "archive TAR", "application/x-tar"),
-    (0x40000, b"\x01\x00\x00\x00", "image disque VHD/VHDX", "application/octet-stream"),
+    # (Une signature « VHD/VHDX » a l'offset 0x40000 a ete retiree : quatre
+    # octets 01 00 00 00 apparaissent a cet endroit dans une quantite de
+    # fichiers sans rapport, qui etaient donc etiquetes « image disque ».)
 ]
 
 

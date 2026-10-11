@@ -1,12 +1,19 @@
+# Dependances d'EXECUTION. Les outils de test sont dans requirements-dev.txt.
+#
+# Chaque dependance porte une borne haute sur la version majeure : une
+# nouvelle version majeure change parfois le contrat (le SDK MCP 2.x a
+# remplace l'API 1.x en cassant le serveur au demarrage), et mieux vaut une
+# mise a jour decidee qu'une installation neuve qui ne demarre plus.
+
 # ---- Protocole ----
-mcp>=2.0.0
+mcp>=2.0.0,<3
 # Importe directement par server.py pour les annotations d'outils. mcp le
 # tire deja en transitif, mais une dependance directe se declare : sinon un
 # changement chez mcp casse le serveur sans qu'on sache pourquoi.
-pydantic>=2.0.0
+pydantic>=2.0.0,<3
 
 # ---- Reseau ----
-aiohttp>=3.9.0
+aiohttp>=3.9.0,<4
 # Magasin d'autorites de certification. Indispensable : le magasin systeme
 # de Windows refuse a tort plusieurs sources legitimes. Voir la note dans
 # core/http_client.py._contexte_tls().
@@ -14,30 +21,28 @@ certifi>=2026.1.1
 # Resolution DNS avec choix explicite du resolveur — indispensable aux
 # listes noires DNSBL : socket.getaddrinfo n'utilise que le resolveur du
 # systeme, souvent incapable de servir ces zones.
-dnspython>=2.6.0
-requests>=2.31.0
+dnspython>=2.6.0,<3
+requests>=2.31.0,<3
 
 # ---- Scraping (niveau 2) ----
-beautifulsoup4>=4.12.0
+beautifulsoup4>=4.12.0,<5
 # lxml n'est jamais importe directement : c'est l'analyseur utilise par
 # BeautifulSoup (repli sur html.parser s'il manque).
 lxml>=5.0.0
 
 # ---- Analyse de fichiers ----
-scapy>=2.5.0
+scapy>=2.5.0,<3
+# Repli facultatif de la lecture de captures, utile seulement si tshark est
+# installe. scapy suffit a l'usage normal.
 pyshark>=0.6
 pefile>=2023.2.7
 python-magic>=0.4.27; sys_platform != "win32"
 python-magic-bin>=0.4.14; sys_platform == "win32"
 
 # ---- Secrets et chiffrement (REQ-S-02, REQ-S-07) ----
-python-dotenv>=1.0.0
+python-dotenv>=1.0.0,<2
 cryptography>=42.0.0
 keyring>=25.0.0
 
 # ---- Rapports ----
-reportlab>=4.0.0
-
-# ---- Tests ----
-pytest>=8.0.0
-pytest-asyncio>=0.23.0
+reportlab>=4.0.0,<5

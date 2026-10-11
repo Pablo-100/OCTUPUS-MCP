@@ -120,6 +120,15 @@
       etatC = "#ffb800";           // ambre : anomalie a traiter
     } else if (nature === "unreachable") {
       etatTxt = t("st.unreachable");
+    } else if (nature === "auth_required") {
+      // Ni panne ni bogue : il manque une cle. L'ambre appelle une action,
+      // le gris laisserait croire qu'il n'y a rien a faire.
+      etatTxt = t("st.auth_required");
+      etatC = "#ffb800";
+    } else if (nature === "quota_exceeded") {
+      // Le forfait est consomme : rien a reparer, rien a fournir. La
+      // source revient d'elle-meme, donc pas d'ambre ici.
+      etatTxt = t("st.quota_exceeded");
     }
     const c = s.normalized_score >= 0.5 ? "#ff4757"
             : s.normalized_score > 0 ? "#ffb800" : "#00e5a0";
@@ -343,7 +352,7 @@
     datees.sort((x, y) => x.jours - y.jours);
 
     let h = `<div class="bloc pleine fraicheur"><h3>${t("fr.title")}</h3>
-      <p class="rien">${t("fr.halfLife", {
+      <p class="rien">${t(demiVie ? "fr.halfLife" : "fr.noDecay", {
         n: demiVie,
         k: t("fr.type." + ((d.verdict && d.verdict.type) || "unknown")) })}</p>`;
 

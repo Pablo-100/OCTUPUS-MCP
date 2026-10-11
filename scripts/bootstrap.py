@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import re
 import sys
 import zipfile
 from datetime import datetime
@@ -104,6 +105,54 @@ def _human(n: int) -> str:
     return f"{n:.1f} Mo"
 
 
+# Plafond de telechargement : le plus gros feed (MITRE) fait ~55 Mo.
+MAX_TELECHARGEMENT = 200 * 1024 * 1024
+
+
+def _plausible(feed: dict, content: bytes) -> str | None:
+    """Le contenu ressemble-t-il au flux attendu ? -> motif de refus, ou None.
+
+    Un code HTTP 200 ne garantit pas que le corps soit le flux : un portail
+    captif, une page d'erreur ou un defi anti-robot repondent 200 avec du
+    HTML. L'ancien script ecrasait alors un feed sain par cette page, et le
+    connecteur lisait un fichier sans une seule entree valide — donc
+    repondait « absent de la liste » pour TOUT, silencieusement. Un feed ne
+    remplace le precedent que s'il ressemble a ce qu'il doit etre.
+    """
+    debut = content[:400].lstrip().lower()
+    if debut.startswith((b"<!doctype", b"<html", b"<?xml", b"<head", b"<body")):
+        return "page HTML recue a la place du flux"
+
+    nom = feed["name"]
+    bas = content.lower()
+    if nom == "feodo":
+        if b"dst_ip" not in bas and not re.search(rb"\d+\.\d+\.\d+\.\d+", content):
+            return "ni en-tete ni adresse : ce n'est pas le flux Feodo"
+    elif nom == "spamhaus_drop":
+        if not re.search(rb"^\s*\d+\.\d+\.\d+\.\d+/\d+", content, re.M):
+            return "aucune plage reseau : ce n'est pas le flux Spamhaus DROP"
+    elif nom == "urlhaus":
+        if b"http" not in bas:
+            return "aucune URL : ce n'est pas le flux URLhaus"
+    elif nom == "malwarebazaar":
+        if b"sha256" not in bas:
+            return "aucune empreinte SHA-256 : ce n'est pas le flux MalwareBazaar"
+    elif nom == "exploitdb":
+        if b"codes" not in bas.split(b"\n", 1)[0]:
+            return "colonne « codes » absente : ce n'est pas l'index Exploit-DB"
+    return None
+
+
+def _structure_json(feed: dict, document) -> str | None:
+    if feed["name"] == "cisa_kev" and not isinstance(
+            (document or {}).get("vulnerabilities"), list):
+        return "champ « vulnerabilities » absent : ce n'est pas le catalogue KEV"
+    if feed["name"] == "mitre_attack" and not isinstance(
+            (document or {}).get("objects"), list):
+        return "champ « objects » absent : ce n'est pas un bundle STIX"
+    return None
+
+
 def _download(feed: dict, *, timeout: int = 90) -> tuple[bool, str]:
     """Telecharge un feed. Retourne (succes, message)."""
     try:
@@ -118,14 +167,20 @@ def _download(feed: dict, *, timeout: int = 90) -> tuple[bool, str]:
             timeout=timeout,
             verify=True,          # contrainte absolue n.2 — jamais False
             allow_redirects=True,
+            stream=True,
         )
+        if resp.status_code != 200:
+            return False, f"HTTP {resp.status_code}"
+        morceaux, total = [], 0
+        for bloc in resp.iter_content(1024 * 1024):
+            total += len(bloc)
+            if total > MAX_TELECHARGEMENT:
+                return False, "flux anormalement volumineux, abandonne"
+            morceaux.append(bloc)
+        content = b"".join(morceaux)
     except Exception as exc:
         return False, f"{type(exc).__name__}: {exc}"
 
-    if resp.status_code != 200:
-        return False, f"HTTP {resp.status_code}"
-
-    content = resp.content
     if not content:
         return False, "reponse vide"
 
@@ -143,11 +198,25 @@ def _download(feed: dict, *, timeout: int = 90) -> tuple[bool, str]:
     if feed["kind"] == "json":
         import json
         try:
-            json.loads(content.decode("utf-8", errors="replace"))
+            document = json.loads(content.decode("utf-8", errors="replace"))
         except json.JSONDecodeError:
             return False, "JSON invalide"
+        motif = _structure_json(feed, document)
+        if motif:
+            return False, motif
+    else:
+        motif = _plausible(feed, content)
+        if motif:
+            return False, motif
 
     path: Path = feed["path"]
+    # Un feed qui fond de 90 % d'un coup est suspect : on garde le precedent.
+    # (Feodo est exempt : sa liste peut legitimement etre presque vide.)
+    if (feed["name"] != "feodo" and path.exists()
+            and path.stat().st_size > 100_000
+            and len(content) < path.stat().st_size * 0.1):
+        return False, (f"nouveau flux {_human(len(content))} contre "
+                       f"{_human(path.stat().st_size)} en place : ancien conserve")
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_bytes(content)

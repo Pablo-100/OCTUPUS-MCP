@@ -15,8 +15,8 @@ avec un debit plus faible ; le rate limiter s'en charge.
 from __future__ import annotations
 
 import base64
-import os
 
+import config
 from config import IOCType, SourceLevel
 from core.http_client import client
 from core.models import IOC, SourceResult
@@ -39,7 +39,7 @@ class PhishTankConnector(Connector):
             "url": base64.b64encode(ioc.value.encode()).decode(),
             "format": "json",
         }
-        app_key = os.getenv("PHISHTANK_APP_KEY")
+        app_key = config.API_KEYS.phishtank
         if app_key:
             payload["app_key"] = app_key
 

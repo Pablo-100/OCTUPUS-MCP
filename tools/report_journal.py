@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from pathlib import Path
+from xml.sax.saxutils import escape as _x
 
 import config
 
@@ -201,7 +202,7 @@ def generer(bilan: dict, *, out_path: str | Path | None = None) -> Path:
                    "Analyses"]]
         for e in notables:
             lignes.append([
-                Paragraph(str(e.get("ioc", ""))[:70], petit),
+                Paragraph(_x(str(e.get("ioc", ""))[:70]), petit),
                 e.get("type", ""),
                 f"{e.get('score', 0)}",
                 LIBELLE_BANDE.get(e.get("band", ""), e.get("band", "")),
@@ -236,7 +237,7 @@ def generer(bilan: dict, *, out_path: str | Path | None = None) -> Path:
             heure = str(e.get("at", ""))[11:19]
             lignes.append([
                 heure,
-                Paragraph(str(e.get("ioc", ""))[:66], petit),
+                Paragraph(_x(str(e.get("ioc", ""))[:66]), petit),
                 e.get("type", ""),
                 str(e.get("tlp", "")).replace("TLP:", ""),
                 f"{e.get('score', 0)}",
@@ -260,8 +261,9 @@ def generer(bilan: dict, *, out_path: str | Path | None = None) -> Path:
         "Les scores de ce rapport sont calcules par tools/correlator.py, "
         "par une fonction deterministe et reproductible. Aucun modele de "
         "langage n'intervient dans leur calcul. Aucun contenu de fichier "
-        "n'a ete transmis a un tiers : seules les empreintes "
-        "cryptographiques ont quitte le poste.", petit))
+        "n'a ete transmis a un tiers : seuls les indicateurs analyses "
+        "(empreintes, adresses, domaines, URL) ont pu etre soumis aux sources "
+        "externes, selon leur niveau TLP.", petit))
     histoire.append(Spacer(1, 2 * mm))
     histoire.append(Paragraph(
         f"Ce document est classe {tlp} — le niveau le plus restrictif "

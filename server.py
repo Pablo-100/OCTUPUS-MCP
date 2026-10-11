@@ -30,18 +30,15 @@ import json
 import logging
 import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import config
-from config import SourceLevel
 from cache.database import get_cache
-from core.tlp import TLPGate, TLPLevel
-from core import (degraded_mode, http_client, narrator, pipeline,
-                  source_manager, validators)
-from core.models import Analysis, IOC
-from core.rate_limiter import limiter
-from core.tlp import TLPLevel
-from tools import bulk, ioc_detector, mitre
+from core.tlp import TLPGate, TLPLevel, TLPParseError
+from core import http_client, narrator, pipeline, source_manager, validators
+from core.models import Analysis
+from tools import bulk, correlator, mitre
 from tools.file_analyzer import FileAnalysisError
 
 logging.basicConfig(
@@ -304,8 +301,13 @@ async def _tool_check_domain(args: dict) -> dict:
 
 
 async def _tool_check_url(args: dict) -> dict:
-    # Garde SSRF obligatoire avant toute requete
-    validators.validate_url(args["url"])
+    # Garde obligatoire avant toute requete : schema, forme, et refus d'une
+    # cible interne tant que l'indicateur peut partir vers une source
+    # publique. Aucune resolution DNS : l'URL n'est jamais ouverte, et la
+    # resoudre divulguerait l'hote — meme sous TLP:RED.
+    niveau = TLPLevel.parse(args.get("tlp"))
+    validators.validate_url_ioc(
+        args["url"], local_only=niveau.restricted)
     return await _analyze_simple(args["url"], args.get("tlp"),
                                  args.get("verbose", True))
 
@@ -328,10 +330,13 @@ async def _raconter(kind: str, out: dict, args: dict) -> None:
     """
     if not narrator.is_enabled():
         return
-    try:
-        niveau = TLPLevel(args.get("tlp") or "TLP:CLEAR")
-    except ValueError:
-        niveau = TLPLevel.CLEAR
+    # parse() et non TLPLevel(...) : la couche MCP transmet « AMBER » ou
+    # « RED », pas « TLP:AMBER ». Le constructeur de l'enum refusait ces
+    # formes, et le repli silencieux sur CLEAR laissait partir vers un tiers
+    # un rapport que le cloisonnement devait retenir. Un niveau illisible
+    # se traite desormais comme le plus restrictif, jamais comme le plus
+    # permissif.
+    niveau = TLPLevel.parse_prudent(args.get("tlp"))
     try:
         texte = await narrator.narrate_report(
             kind, out, tlp=niveau, gate=TLPGate(niveau))
@@ -368,19 +373,49 @@ async def _tool_analyze_file(args: dict) -> dict:
         "hash_lookups": {},
     }
 
-    # SHA-256 d'abord : c'est le pivot (REQ-S-06).
-    verdicts: dict[str, float] = {}
-    for label, value in (("sha256", fp.sha256), ("md5", fp.md5), ("sha1", fp.sha1)):
-        try:
-            analysis = await pipeline.analyze_ioc(value, tlp=tlp)
-        except validators.ValidationError:
+    # Seul le pivot SHA-256 (REQ-S-06) interroge TOUS les niveaux. MD5 et SHA-1
+    # servent a recouper (detecter une divergence, signe possible d'une
+    # collision) : ils s'arretent avant les API a quota. Les trois passaient
+    # chacun par VirusTotal, soit trois requetes par fichier contre un forfait
+    # de quatre par minute — le deuxieme fichier analyse dans la minute
+    # trouvait la source epuisee. Les trois recherches sont independantes :
+    # elles partent ensemble.
+    portees = {"sha256": config.SourceLevel.QUOTA_API,
+               "md5": config.SourceLevel.KEYED_API,
+               "sha1": config.SourceLevel.KEYED_API}
+    empreintes = {"sha256": fp.sha256, "md5": fp.md5, "sha1": fp.sha1}
+    reponses = await asyncio.gather(
+        *(pipeline.analyze_ioc(empreintes[label], tlp=tlp, max_level=portee)
+          for label, portee in portees.items()),
+        return_exceptions=True)
+    analyses: dict[str, Analysis] = {}
+    for label, reponse in zip(portees, reponses):
+        if isinstance(reponse, validators.ValidationError):
             continue
-        _remember([analysis])
-        verdicts[label] = analysis.score / 100.0
+        if isinstance(reponse, BaseException):
+            raise reponse
+        analyses[label] = reponse
+    _remember(list(analyses.values()))
+
+    verdicts = {label: a.score / 100.0 for label, a in analyses.items()}
+    for label, analysis in analyses.items():
         out["hash_lookups"][label] = pipeline.render(analysis, verbose=False)["verdict"]
 
+    # La divergence (REQ-S-06) compare des verdicts qui doivent reposer sur les
+    # MEMES sources. SHA-256 a interroge tous les niveaux, MD5 et SHA-1
+    # seulement jusqu'aux API a cle : comparer le premier au second declenchait
+    # une fausse alerte de collision pour tout fichier que seul VirusTotal
+    # connait. On recalcule donc le verdict du SHA-256 sur les seules sources
+    # de la meme portee — le correlateur est pur, aucune requete n'est emise.
+    pour_divergence = dict(verdicts)
+    if "sha256" in analyses and len(analyses) > 1:
+        pivot = analyses["sha256"]
+        pour_divergence["sha256"] = correlator.correlate(
+            pivot.ioc,
+            [r for r in pivot.results if r.level <= config.SourceLevel.KEYED_API],
+        ).score / 100.0
     divergence = file_analyzer.check_hash_divergence(
-        fp.md5, fp.sha1, fp.sha256, verdicts)
+        fp.md5, fp.sha1, fp.sha256, pour_divergence)
     if divergence:
         out["collision_warning"] = divergence
     if verdicts:
@@ -417,9 +452,11 @@ async def _tool_analyze_pcap(args: dict) -> dict:
     budget = int(args.get("max_iocs", 25))
 
     iocs = extraction.all_iocs()
-    candidates: list[str] = []
-    for key in ("ips", "domains", "urls"):
-        candidates.extend(iocs.get(key, []))
+    # Le budget est reparti entre adresses, domaines et URL : « tout le
+    # premier type, puis le suivant » laissait les domaines et les URL sans
+    # representant des qu'une capture contactait plus de `budget` adresses.
+    candidates = pcap_analyzer.entrelacer(
+        iocs.get("ips", []), iocs.get("domains", []), iocs.get("urls", []))
     candidates = candidates[:budget]
 
     analyses: list[Analysis] = []
@@ -503,6 +540,31 @@ async def _tool_bulk_analyze(args: dict) -> dict:
     return out
 
 
+def _confiner_aux_rapports(chemin: str | None) -> Path | None:
+    """Un rapport s'ecrit dans reports/, et nulle part ailleurs.
+
+    Le chemin de sortie venait tel quel du client : un modele manipule par une
+    injection de prompt pouvait ecraser n'importe quel fichier accessible a
+    l'utilisateur (un document, un fichier de configuration) par un PDF. Le
+    nom est accepte s'il designe un .pdf situe SOUS reports/ ; un nom nu est
+    range dans reports/.
+    """
+    if not chemin:
+        return None
+    try:
+        cible = validators.confine_to(config.REPORTS_DIR, chemin)
+    except validators.ValidationError:
+        raise validators.ValidationError(
+            "Chemin de sortie refuse : un rapport s'ecrit uniquement dans "
+            f"{config.REPORTS_DIR.resolve()}. Indiquer un nom de fichier, ou "
+            "un chemin sous ce dossier."
+        ) from None
+    if cible.suffix.lower() != ".pdf":
+        raise validators.ValidationError(
+            "Chemin de sortie refuse : l'extension doit etre .pdf.")
+    return cible
+
+
 async def _tool_generate_report(args: dict) -> dict:
     from tools import report as report_tool
 
@@ -513,11 +575,11 @@ async def _tool_generate_report(args: dict) -> dict:
         }
     path = report_tool.generate(
         list(_SESSION),
-        out_path=args.get("output_path"),
+        out_path=_confiner_aux_rapports(args.get("output_path")),
         title=args.get("title", "Rapport d'investigation Threat Intelligence"),
         analyst=args.get("analyst", ""),
     )
-    tlp = max((a.ioc.tlp for a in _SESSION), key=lambda t: t.rank)
+    tlp = TLPLevel.strictest(*(a.ioc.tlp for a in _SESSION))
     return {
         "report_path": str(path),
         "analyses_included": len(_SESSION),
@@ -572,6 +634,8 @@ async def dispatch(name: str, arguments: dict | None) -> dict:
                 "detail": str(exc), "requirement": "REQ-S-05"}
     except validators.ValidationError as exc:
         return {"error": "Entree invalide.", "detail": str(exc)}
+    except TLPParseError as exc:
+        return {"error": "Niveau TLP invalide.", "detail": str(exc)}
     except FileAnalysisError as exc:
         # Message explicite plutot qu'un nom de classe : l'utilisateur doit
         # savoir ce qui cloche avec SON fichier.

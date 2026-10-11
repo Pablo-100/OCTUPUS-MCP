@@ -28,6 +28,8 @@ import json
 import uuid
 from datetime import datetime, timezone
 
+from tools import mitre
+
 # Marquages TLP officiels du FIRST, identifiants normalises par OASIS.
 # Ils doivent etre repris a l'identique : un destinataire les reconnait.
 _TLP_MARKINGS = {
@@ -190,7 +192,7 @@ def vers_stix(analyses: list) -> str:
                 if t.get("tactic"):
                     ap["kill_chain_phases"] = [{
                         "kill_chain_name": "mitre-attack",
-                        "phase_name": _phase(t["tactic"]),
+                        "phase_name": mitre.phase_de(t["tactic"]),
                     }]
                 techniques_vues[tid] = ap["id"]
                 objets.append(ap)
@@ -208,7 +210,7 @@ def vers_stix(analyses: list) -> str:
                 "target_ref": ref,
             })
 
-        objets.append({
+        observation = {
             "type": "sighting", "spec_version": "2.1",
             "id": _id("sighting"),
             "created_by_ref": identite["id"],
@@ -218,7 +220,14 @@ def vers_stix(analyses: list) -> str:
             "sighting_of_ref": indicateur["id"],
             "description": (f"Observed by OCTUPUS MCP across "
                             f"{len(a.responding)} responding sources."),
-        })
+        }
+        # L'observation porte le meme marquage que l'indicateur qu'elle
+        # designe : dire « nous avons vu ceci » est aussi sensible que
+        # nommer l'indicateur. Seul ce dernier etait marque, ce qui
+        # laissait circuler l'observation sans restriction declaree.
+        if marquage:
+            observation["object_marking_refs"] = [marquage]
+        objets.append(observation)
 
     return json.dumps({
         "type": "bundle",
@@ -244,32 +253,6 @@ def _description(a) -> str:
     parties.append("Score computed by a deterministic function, not by a "
                    "language model.")
     return " ".join(parties)
-
-
-# Tactiques MITRE : notre libelle francais -> phase STIX normalisee
-_PHASES = {
-    "reconnaissance": "reconnaissance",
-    "developpement de ressources": "resource-development",
-    "acces initial": "initial-access",
-    "execution": "execution",
-    "persistance": "persistence",
-    "elevation de privileges": "privilege-escalation",
-    "contournement des defenses": "defense-evasion",
-    "acces aux identifiants": "credential-access",
-    "decouverte": "discovery",
-    "deplacement lateral": "lateral-movement",
-    "collecte": "collection",
-    "commande et controle": "command-and-control",
-    "exfiltration": "exfiltration",
-    "impact": "impact",
-}
-
-
-def _phase(tactique: str) -> str:
-    import unicodedata
-    plat = "".join(c for c in unicodedata.normalize("NFD", tactique.lower())
-                   if unicodedata.category(c) != "Mn")
-    return _PHASES.get(plat, plat.replace(" ", "-"))
 
 
 FORMATS = {

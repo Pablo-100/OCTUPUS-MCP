@@ -224,7 +224,6 @@ def test_banniere_suit_le_selecteur_et_la_langue():
 
 
 def test_libelles_de_banniere_traduits_dans_les_deux_langues():
-    import re
     src = (_STATIQUE / "i18n.js").read_text(encoding="utf-8")
     debut_fr = src.index("\n    fr: {")
     en, fr = src[:debut_fr], src[debut_fr:]

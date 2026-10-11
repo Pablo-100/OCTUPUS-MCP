@@ -13,12 +13,14 @@ pas remettre un quota a zero, sous peine de depassement silencieux.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
 import time
+import uuid
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import date
-from pathlib import Path
 
 import config
 
@@ -55,38 +57,101 @@ class RateLimiter:
 
     def __init__(self) -> None:
         self._states: dict[str, _SourceState] = {}
-        self._load()
+        self._rattraper()
 
     # -- etat persistant ----------------------------------------------
-    def _load(self) -> None:
-        if not _STATE_PATH.exists():
-            return
+    #
+    # Le serveur MCP et le tableau de bord sont deux PROCESSUS distincts qui
+    # partagent ce fichier. Chacun gardait son compteur en memoire et
+    # ecrasait celui de l'autre a chaque ecriture : deux processus actifs
+    # voyaient chacun « la moitie » du quota journalier, et le forfait du
+    # fournisseur pouvait etre depasse sans qu'aucun des deux ne s'en
+    # apercoive. Le fichier est donc relu avant chaque decision, et chaque
+    # ecriture fusionne (maximum par source) au lieu de remplacer.
+    @staticmethod
+    def _lire_disque() -> dict:
         try:
             raw = json.loads(_STATE_PATH.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
-            return
+            return {}
         today = date.today().isoformat()
-        for name, entry in raw.get("sources", {}).items():
-            if entry.get("day") != today:
-                continue
-            state = self._state(name)
-            state.day = entry["day"]
-            state.day_count = int(entry.get("count", 0))
+        return {
+            name: int(entry.get("count", 0))
+            for name, entry in (raw.get("sources") or {}).items()
+            if isinstance(entry, dict) and entry.get("day") == today
+        }
+
+    def _rattraper(self, source: str | None = None) -> None:
+        """Rattrape les requetes comptees par un autre processus, ou avant un
+        redemarrage : toutes les sources, ou la seule `source`."""
+        for name, count in self._lire_disque().items():
+            if source in (None, name):
+                state = self._state(name)
+                state._roll_day()
+                state.day_count = max(state.day_count, count)
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _verrou(delai_s: float = 0.5):
+        """Verrou de fichier portable (creation exclusive), au mieux.
+
+        Il rend la sequence lire-fusionner-ecrire indivisible entre le serveur
+        MCP et le tableau de bord. S'il ne peut pas etre pris dans le delai
+        (verrou orphelin d'un processus arrete), on le reprend s'il est perime
+        puis, a defaut, on continue sans lui : un quota un peu approximatif
+        vaut mieux qu'une analyse bloquee.
+        """
+        chemin = _STATE_PATH.with_suffix(".lock")
+        limite = time.monotonic() + delai_s
+        pris = False
+        while True:
+            try:
+                os.close(os.open(chemin, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                pris = True
+                break
+            except FileExistsError:
+                try:
+                    if time.time() - chemin.stat().st_mtime > 5.0:
+                        chemin.unlink()           # verrou orphelin
+                        continue
+                except OSError:
+                    pass
+                if time.monotonic() >= limite:
+                    break
+                time.sleep(0.005)
+            except OSError:
+                break
+        try:
+            yield
+        finally:
+            if pris:
+                with contextlib.suppress(OSError):
+                    chemin.unlink()
 
     def _save(self) -> None:
-        payload = {
-            "sources": {
-                name: {"day": st.day, "count": st.day_count}
-                for name, st in self._states.items()
-                if st.day_count
-            }
-        }
-        try:
-            _STATE_PATH.write_text(
-                json.dumps(payload, indent=2), encoding="utf-8"
-            )
-        except OSError:
-            pass  # la persistance du quota ne doit jamais casser une analyse
+        with self._verrou():
+            fusion = self._lire_disque()
+            # Seul un quota journalier a un compteur qui vaut d'etre partage.
+            for name, st in list(self._states.items()):
+                if st.day_count and st.limit.per_day is not None:
+                    fusion[name] = max(fusion.get(name, 0), st.day_count)
+            today = date.today().isoformat()
+            payload = {"sources": {n: {"day": today, "count": c}
+                                   for n, c in fusion.items()}}
+            # Nom temporaire propre a CETTE ecriture : deux processus qui
+            # ecrivent en meme temps ne se marchent plus sur le meme fichier.
+            tmp = _STATE_PATH.with_name(
+                f"{_STATE_PATH.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+            try:
+                # Ecriture atomique : un arret en cours d'ecriture ne laisse
+                # jamais un fichier tronque que le prochain demarrage lirait
+                # comme « aucun quota consomme ».
+                tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                os.replace(tmp, _STATE_PATH)
+            except OSError:
+                with contextlib.suppress(OSError):
+                    tmp.unlink()
+                # la persistance du quota ne doit jamais casser une analyse
 
     def _state(self, source: str) -> _SourceState:
         if source not in self._states:
@@ -128,6 +193,8 @@ class RateLimiter:
         state = self._state(source)
         async with state.lock:
             state._roll_day()
+            if state.limit.per_day is not None:
+                self._rattraper(source)
 
             if state.limit.per_day is not None and state.day_count >= state.limit.per_day:
                 raise QuotaExceeded(
@@ -166,7 +233,9 @@ class RateLimiter:
             state.last_call = time.monotonic()
             state.minute_window.append(state.last_call)
             state.day_count += 1
-            self._save()
+            if state.limit.per_day is not None:
+                # hors de la boucle : le verrou de fichier peut attendre
+                await asyncio.to_thread(self._save)
 
     def snapshot(self) -> dict[str, dict]:
         """Etat des quotas, pour diagnostic et pour le rapport."""

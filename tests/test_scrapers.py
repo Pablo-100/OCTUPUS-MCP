@@ -24,7 +24,6 @@ from config import IOCType, SourceLevel
 from core.http_client import HTTPResult
 from core.models import IOC, Status
 from core.tlp import TLPGate, TLPLevel
-from tools.scrapers.base import ScraperConnector
 
 # ---------------------------------------------------------------------
 # Le catalogue reel, lu depuis le registre : si un scraper est ajoute
@@ -620,3 +619,55 @@ def test_la_nature_de_panne_ne_change_aucun_score(monkeypatch, sans_cache):
         r = _fetch_avec(monkeypatch, sans_cache, reponse)
         assert r.responded is False
         assert r.score == 0.0
+
+
+# ---------------------------------------------------------------------
+# Troisieme nature : le refus d'autorisation.
+#
+# Plusieurs plateformes autrefois ouvertes exigent desormais une cle.
+# Leur refus arrivait jusqu'ici avec le meme visage qu'une panne reseau,
+# et personne n'allait chercher plus loin : on attendait que « ca
+# repasse ». Or cela ne repassera jamais sans cle. La distinction ne
+# change aucun score — elle designe qui doit agir.
+# ---------------------------------------------------------------------
+def test_refus_d_autorisation_ne_se_lit_pas_comme_une_panne(monkeypatch,
+                                                            sans_cache):
+    for code in (401, 403):
+        r = _fetch_avec(monkeypatch, sans_cache,
+                        HTTPResult(ok=False, status=code, error="Forbidden"))
+        assert r.status == Status.UNAVAILABLE
+        assert r.data.get("failure_kind") == "auth_required", (
+            f"HTTP {code} confondu avec une panne passagere")
+        erreur = (r.error or "").lower()
+        assert "refuse" in erreur and "autorisation" in erreur, (
+            "le message doit nommer la cause : il manque une cle")
+
+
+def test_une_vraie_panne_reste_une_panne(monkeypatch, sans_cache):
+    """Garde-fou : la nouvelle nature ne doit pas avaler les autres."""
+    for code in (500, 502, 503, 504):
+        r = _fetch_avec(monkeypatch, sans_cache,
+                        HTTPResult(ok=False, status=code, error="panne"))
+        assert r.data.get("failure_kind") == "unreachable", (
+            f"HTTP {code} classe a tort en refus d'autorisation")
+
+
+def test_un_nombre_qui_contient_401_n_est_pas_un_refus(monkeypatch,
+                                                       sans_cache):
+    """La lecture du code se fait sur un nombre entier, pas sur un motif.
+
+    Sans bornes de mot, un delai de « 14012 ms » ou un identifiant de
+    requete suffisait a faire passer une panne pour un refus d'acces.
+    """
+    r = _fetch_avec(monkeypatch, sans_cache,
+                    HTTPResult(ok=False, status=503,
+                               error="timeout apres 14013 ms"))
+    assert r.data.get("failure_kind") == "unreachable"
+
+
+def test_le_refus_d_autorisation_ne_pese_sur_aucun_score(monkeypatch,
+                                                         sans_cache):
+    r = _fetch_avec(monkeypatch, sans_cache,
+                    HTTPResult(ok=False, status=403, error="Forbidden"))
+    assert r.responded is False
+    assert r.score == 0.0

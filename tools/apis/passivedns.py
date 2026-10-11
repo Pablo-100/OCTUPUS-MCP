@@ -58,8 +58,8 @@ BASE = "https://api.mnemonic.no/pdns/v3"
 # L'API pagine par 25. On borne explicitement plutot que de suivre les
 # pages jusqu'au bout : un domaine tres actif peut en compter beaucoup, et
 # les resolutions les plus recentes sont les plus utiles.
-TAILLE_PAGE = 25
-MAX_PAGES = 4
+TAILLE_PAGE = 100
+MAX_PAGES = 2
 MAX_RESOLUTIONS = TAILLE_PAGE * MAX_PAGES
 
 # Garde-fou (b). Deux usages successifs d'une meme adresse separes de plus
@@ -76,7 +76,12 @@ class PassiveDNSConnector(Connector):
 
     name = "passivedns"
     level = SourceLevel.FREE_API
-    supports = {IOCType.DOMAIN, IOCType.IP}
+    # DOMAINES seulement. Pour une adresse, la « correlation » consistait a
+    # relire le classement de CETTE adresse dans Feodo et Spamhaus — deja
+    # compte par ces deux feeds — et a le presenter comme une preuve
+    # relationnelle independante, de poids 12. Une meme listing comptee deux
+    # fois ; en plus de quatre requetes de 4 s (16 s) pour rien.
+    supports = {IOCType.DOMAIN}
 
     weight = 12
     cost = 0

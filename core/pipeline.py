@@ -27,8 +27,7 @@ import logging
 import time
 from typing import Any
 
-import config
-from config import IOCType, SourceLevel
+from config import SourceLevel
 from core import degraded_mode, narrator, source_manager
 from core.models import IOC, Analysis
 from core.sanitizer import build_llm_payload
@@ -58,8 +57,16 @@ async def analyze_ioc(
     ioc = prebuilt or ioc_detector.build(raw, tlp)
     gate = TLPGate(level=ioc.tlp)
 
-    online = await degraded_mode.check_connectivity()
-    if not online:
+    # La sonde de connectivite ouvre des connexions TCP vers des resolveurs
+    # publics. Sous TLP:AMBER ou RED, « zero sortie reseau » doit etre vrai
+    # au sens strict : on ne sonde pas. Le cloisonnement interdit de toute
+    # facon toute source externe, donc l'etat du reseau est sans objet.
+    #
+    # `online` vaut alors None : « non sonde », ce qui n'est ni « en ligne »
+    # ni « hors ligne » (voir degraded_mode).
+    online = (None if ioc.tlp.restricted
+              else await degraded_mode.check_connectivity())
+    if online is False:
         max_level = min(max_level, SourceLevel.LOCAL_FEED)
 
     report = await source_manager.collect(
@@ -82,11 +89,15 @@ async def analyze_ioc(
                     type(exc).__name__)
 
     analysis = correlator.correlate(ioc, report.results)
-    analysis.mitre_techniques = mitre.enrich(analysis.mitre_techniques)
+    # Techniques que le bundle MITRE documente pour la famille identifiee par
+    # les sources (priorite 2). Seules les reponses exploitables comptent.
+    familles = [r.malware_family for r in analysis.responding if r.malware_family]
+    analysis.mitre_techniques = mitre.enrich(
+        mitre.ajouter_techniques_de_famille(analysis.mitre_techniques, familles))
     analysis.tlp_summary = gate.summary()
     analysis.duration_s = time.monotonic() - started
 
-    analysis.__dict__["_collection"] = {
+    analysis._collection = {
         "levels_used": report.levels_used,
         "stopped_early": report.stopped_early,
         "quota_calls_saved": report.quota_saved,
@@ -107,14 +118,6 @@ async def analyze_ioc(
     return analysis
 
 
-def _poids_effectif(r) -> float:
-    """Poids reellement applique, apres l'abattement de silence specialise."""
-    if (r.status == "not_found"
-            and r.source in config.NARROW_COVERAGE_SOURCES):
-        return round(r.weight * config.NARROW_MISS_WEIGHT_FACTOR, 2)
-    return float(r.weight)
-
-
 def _fraicheur(r, analysis: Analysis) -> float:
     """Facteur de fraicheur applique a ce verdict."""
     return round(correlator.freshness_factor(
@@ -131,8 +134,8 @@ def render(analysis: Analysis, *, verbose: bool = True) -> dict[str, Any]:
         le score soit refaisable a la main.
     """
     payload = build_llm_payload(analysis.to_dict())
-    comp = analysis.__dict__.get("_computation") or {}
-    coll = analysis.__dict__.get("_collection") or {}
+    comp = analysis._computation or {}
+    coll = analysis._collection or {}
 
     out: dict[str, Any] = {
         "verdict": {
@@ -154,7 +157,7 @@ def render(analysis: Analysis, *, verbose: bool = True) -> dict[str, Any]:
                 "status": r.status,
                 "normalized_score": round(r.score, 3),
                 "weight": r.weight,
-                "effective_weight": _poids_effectif(r),
+                "effective_weight": round(r.effective_weight, 2),
                 "from_cache": r.from_cache,
                 "observed_at": r.observed_at.isoformat() if r.observed_at else None,
                 "freshness": _fraicheur(r, analysis),
@@ -208,9 +211,18 @@ def render(analysis: Analysis, *, verbose: bool = True) -> dict[str, Any]:
             "raw_score": comp.get("raw_score"),
             "final_score": comp.get("final_score"),
             "half_life_days": comp.get("half_life_days"),
+            # Les QUATRE facteurs de la confiance, pas trois. Le facteur
+            # temporel etait calcule par le correlateur mais absent d'ici :
+            # un lecteur qui recalculait couverture x concordance x ampleur
+            # trouvait un produit superieur a la confiance publiee, sans
+            # pouvoir expliquer l'ecart autrement qu'en lisant le texte.
             "coverage": comp.get("coverage"),
             "concordance": comp.get("concordance"),
             "breadth": comp.get("breadth"),
+            "temporal_factor": comp.get("temporal_factor"),
+            "temporal_coverage": comp.get("temporal_coverage"),
+            "temporal_floor": comp.get("temporal_floor"),
+            "undated_sources": comp.get("undated_sources", []),
             "sources_responding": comp.get("sources_responding"),
             "sources_attempted": comp.get("sources_attempted"),
             "contributions": comp.get("contributions", []),

@@ -8,14 +8,12 @@ contrevenir aux conditions d'utilisation.
 """
 from __future__ import annotations
 
-import os
-
 from config import IOCType, SourceLevel
 from core.http_client import client
 from core.models import IOC, SourceResult
 from core.sanitizer import sanitize_text
 from core.tlp import TLPGate
-from tools.apis.base import Connector, parse_date
+from tools.apis.base import AbuseChConnector, parse_date
 
 ENDPOINT = "https://threatfox-api.abuse.ch/api/v1/"
 
@@ -23,7 +21,7 @@ ENDPOINT = "https://threatfox-api.abuse.ch/api/v1/"
 _MIN_CONFIDENCE = 25
 
 
-class ThreatFoxConnector(Connector):
+class ThreatFoxConnector(AbuseChConnector):
     name = "threatfox"
     level = SourceLevel.FREE_API
     supports = {
@@ -32,12 +30,8 @@ class ThreatFoxConnector(Connector):
     }
     weight = 10
     cost = 0
-
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
-        headers = {}
-        key = os.getenv("ABUSECH_AUTH_KEY")
-        if key:
-            headers["Auth-Key"] = key
+        headers = self.auth_headers
 
         res = await client.post(
             ENDPOINT, source=self.name, level=self.level, gate=gate,

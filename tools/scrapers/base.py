@@ -28,13 +28,11 @@ from abc import abstractmethod
 import config
 from config import SourceLevel
 from core.http_client import check_robots, client
-from core.models import IOC, SourceResult
+from core.models import IOC, SourceResult, Status
 from core.tlp import TLPGate
 from tools.apis.base import Connector
 
 log = logging.getLogger("threat_intel.scraper")
-
-_ROBOTS_CACHE: dict[str, bool] = {}
 
 # Prefixes internes : ils qualifient l'erreur entre _get_html et
 # partial(), et n'apparaissent jamais dans un message affiche.
@@ -49,13 +47,29 @@ class ScraperConnector(Connector):
     domain: str = ""
     respect_robots: bool = True
 
-    async def _allowed(self, path: str) -> bool:
+    def cache_ttl(self, ioc: IOC, result: SourceResult) -> int:
+        """Regle de scraping n.5 : un resultat POSITIF lu sur une page est
+        garde 24 h au moins. La regle existait dans config (SCRAPE_CACHE_TTL)
+        sans que rien ne l'applique : un resultat de scraping sur une adresse
+        n'etait memorise que 6 h.
+
+        Un resultat NEGATIF suit en revanche la duree courte des « inconnus »
+        (config.NEGATIVE_CACHE_TTL_SECONDS) : un echantillon frais est inconnu
+        des pages de bac a sable pendant quelques heures, puis analyse. Le
+        garder 24 h le ferait passer pour sain pendant une journee. La
+        politesse envers le site reste assuree par le debit (2 a 3 s) et
+        par robots.txt, pas par ce cache."""
+        base = super().cache_ttl(ioc, result)
+        if result.status == Status.NOT_FOUND:
+            return base
+        return max(base, config.SCRAPE_CACHE_TTL)
+
+    async def _allowed(self, path: str, gate: TLPGate | None = None) -> bool:
+        # check_robots memorise le fichier par domaine (24 h) : pas de second
+        # cache ici, qui ne tiendrait aucun compte de l'expiration.
         if not self.respect_robots or not self.domain:
             return True
-        key = f"{self.domain}{path}"
-        if key not in _ROBOTS_CACHE:
-            _ROBOTS_CACHE[key] = await check_robots(self.domain, path)
-        return _ROBOTS_CACHE[key]
+        return await check_robots(self.domain, path, gate)
 
     async def _get_html(self, url: str, path: str, gate: TLPGate | None,
                         *, params=None) -> tuple[str | None, str | None]:
@@ -65,7 +79,7 @@ class ScraperConnector(Connector):
         relit pour classer l'incident. Une page servie mais illisible et
         un site en panne demandent deux actions differentes.
         """
-        if not await self._allowed(path):
+        if not await self._allowed(path, gate):
             return None, f"{INJOIGNABLE}robots.txt de {self.domain} interdit {path}."
 
         res = await client.get(
@@ -77,7 +91,13 @@ class ScraperConnector(Connector):
             },
         )
         if not res.ok:
-            return None, f"{INJOIGNABLE}{res.error or 'site injoignable'}"
+            detail = res.error or "site injoignable"
+            # Le code chiffre est ce qui distingue un refus d'acces
+            # d'une panne ; il ne doit pas dependre du libelle que
+            # le site a bien voulu renvoyer.
+            if res.status and str(res.status) not in detail:
+                detail = f"HTTP {res.status} — {detail}"
+            return None, f"{INJOIGNABLE}{detail}"
         if not res.text:
             # Le site a repondu 200 avec un corps vide : ce n'est pas une
             # panne reseau, c'est une reponse qu'on ne sait pas lire.
@@ -152,6 +172,20 @@ class ScraperConnector(Connector):
         if reason.startswith(INJOIGNABLE):
             nature, detail = "unreachable", reason[len(INJOIGNABLE):]
             message = f"Source injoignable : {detail}"
+            # Un refus d'autorisation se distingue d'une panne : il ne se
+            # resoudra pas tout seul, il demande une cle.
+            if re.search(r"\b(401|403)\b", detail):
+                nature = "auth_required"
+                message = (f"Acces refuse ({detail}) — {self.domain} exige "
+                           f"desormais une autorisation ; la source reste "
+                           f"exclue du calcul tant qu'elle n'est pas fournie.")
+            elif re.search(r"\b429\b", detail):
+                # La cle est bonne et le code aussi : c'est la cadence
+                # qui a ete refusee. Cela redeviendra disponible seul.
+                nature = "quota_exceeded"
+                message = (f"Cadence refusee ({detail}) — {self.domain} a "
+                           f"momentanement ferme l'acces ; la source "
+                           f"redeviendra disponible d'elle-meme.")
         else:
             nature = "layout_changed"
             detail = reason[len(REDESSINEE):] if reason.startswith(REDESSINEE) else reason
@@ -164,12 +198,11 @@ class ScraperConnector(Connector):
         if nature == "unreachable":
             log.info("%s : injoignable — %s", self.name, detail)
 
-        resultat = self.down(message)
         # La nature voyage avec le resultat : le tableau de bord et
         # l'autodiagnostic la lisent pour distinguer une panne passagere
-        # d'un connecteur a reparer.
-        resultat.data["failure_kind"] = nature
-        return resultat
+        # d'un connecteur a reparer. Elle est declaree ici plutot que
+        # relue dans le message : le scraper sait deja ce qu'il a vu.
+        return self.down(message, kind=nature)
 
     @abstractmethod
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:

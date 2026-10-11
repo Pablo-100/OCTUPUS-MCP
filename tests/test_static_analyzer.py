@@ -15,7 +15,6 @@ Deux familles de tests, et la premiere compte plus que la seconde :
 """
 from __future__ import annotations
 
-import inspect
 import re
 import struct
 from pathlib import Path

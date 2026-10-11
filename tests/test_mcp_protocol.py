@@ -47,9 +47,6 @@ async def _session():
 
 async def test_le_serveur_demarre_et_repond():
     """Poignee de main complete : initialize puis reponse."""
-    from mcp import ClientSession
-    from mcp.client.stdio import stdio_client
-
     transport, Session = await _session()
     async with transport as (read, write):
         async with Session(read, write) as session:
@@ -60,8 +57,6 @@ async def test_le_serveur_demarre_et_repond():
 
 
 async def test_les_neuf_outils_sont_annonces():
-    from mcp.client.stdio import stdio_client
-
     transport, Session = await _session()
     async with transport as (read, write):
         async with Session(read, write) as session:
@@ -85,8 +80,6 @@ async def test_les_neuf_outils_sont_annonces():
 
 async def test_chaque_outil_expose_un_schema_valide():
     """Un schema mal forme empeche le client d'appeler l'outil."""
-    from mcp.client.stdio import stdio_client
-
     transport, Session = await _session()
     async with transport as (read, write):
         async with Session(read, write) as session:
@@ -111,8 +104,6 @@ async def test_chaque_outil_expose_un_schema_valide():
 
 async def test_le_champ_tlp_est_contraint():
     """Le client doit voir les quatre niveaux, pas une chaine libre."""
-    from mcp.client.stdio import stdio_client
-
     transport, Session = await _session()
     async with transport as (read, write):
         async with Session(read, write) as session:
@@ -131,8 +122,6 @@ async def test_le_champ_tlp_est_contraint():
 
 async def test_appel_reel_dun_outil():
     """Bout en bout : appel d'outil via le protocole, reponse exploitable."""
-    from mcp.client.stdio import stdio_client
-
     transport, Session = await _session()
     async with transport as (read, write):
         async with Session(read, write) as session:
@@ -151,8 +140,6 @@ async def test_appel_reel_dun_outil():
 
 async def test_erreur_rendue_proprement():
     """Une entree invalide doit produire une reponse, jamais un plantage."""
-    from mcp.client.stdio import stdio_client
-
     transport, Session = await _session()
     async with transport as (read, write):
         async with Session(read, write) as session:
@@ -168,8 +155,6 @@ async def test_erreur_rendue_proprement():
 
 async def test_ssrf_refuse_via_le_protocole():
     """La garde SSRF tient aussi quand l'appel vient du client MCP."""
-    from mcp.client.stdio import stdio_client
-
     transport, Session = await _session()
     async with transport as (read, write):
         async with Session(read, write) as session:
@@ -185,8 +170,6 @@ async def test_ssrf_refuse_via_le_protocole():
 
 
 async def test_outil_inconnu_ne_fait_pas_tomber_le_serveur():
-    from mcp.client.stdio import stdio_client
-
     transport, Session = await _session()
     async with transport as (read, write):
         async with Session(read, write) as session:

@@ -12,11 +12,10 @@ import inspect
 
 import pytest
 
-import config
 from config import IOCType, SourceLevel
 from core import source_manager
 from core.models import IOC, SourceResult, Status
-from core.tlp import TLPGate, TLPLevel
+from core.tlp import TLPLevel
 
 
 class _Connecteur:

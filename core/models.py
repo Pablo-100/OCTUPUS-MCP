@@ -46,6 +46,10 @@ class Status:
     NO_KEY = "no_key"          # cle API absente
 
 
+# Valeurs que les sources emploient pour dire « famille inconnue ».
+_FAMILLES_VIDES = {"", "non attribuee", "inconnu", "inconnue", "unknown"}
+
+
 @dataclass
 class SourceResult:
     """Verdict d'une source unique.
@@ -87,6 +91,31 @@ class SourceResult:
     @property
     def malicious(self) -> bool:
         return self.status == Status.OK and self.score >= 0.5
+
+    @property
+    def narrow_miss(self) -> bool:
+        """Silence d'une source a couverture etroite (Feodo, Spamhaus...).
+
+        « Absent de ma liste » ne prouve pas la benignite : cela veut dire
+        que l'indicateur ne releve pas de la specialite de la source. Cette
+        regle commande a la fois le poids du silence (score), la couverture
+        et la concordance (confiance) — elle n'a qu'une definition.
+        """
+        return (self.status == Status.NOT_FOUND
+                and self.source in config.NARROW_COVERAGE_SOURCES)
+
+    @property
+    def effective_weight(self) -> float:
+        """Poids reellement applique, apres abattement du silence etroit."""
+        return float(self.weight) * (
+            config.NARROW_MISS_WEIGHT_FACTOR if self.narrow_miss else 1.0)
+
+    @property
+    def malware_family(self) -> str | None:
+        """Famille de malware designee par la source, sans les valeurs vides."""
+        brut = self.data.get("malware_family") or self.data.get("signature")
+        texte = str(brut).strip() if brut else ""
+        return texte if texte.lower() not in _FAMILLES_VIDES else None
 
     # -- fabriques ----------------------------------------------------
     @classmethod
@@ -146,6 +175,14 @@ class Analysis:
     narrative: str | None = None
     started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     duration_s: float = 0.0
+    # Decomposition du calcul (REQ-S-08) et trace de la collecte. Champs
+    # declares plutot que glisses dans __dict__ : un attribut qui n'existe
+    # pas dans la classe echappe a toute verification de type, et un
+    # renommage casse sans bruit. Le nom commence par « _ » : ce sont des
+    # donnees d'audit, pas des champs de l'API publique (to_dict() ne les
+    # expose pas).
+    _computation: dict = field(default_factory=dict, repr=False)
+    _collection: dict = field(default_factory=dict, repr=False)
 
     @property
     def responding(self) -> list[SourceResult]:

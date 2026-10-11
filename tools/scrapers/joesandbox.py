@@ -26,7 +26,6 @@ import re
 
 from config import IOCType
 from core.models import IOC, SourceResult
-from core.sanitizer import sanitize_text
 from core.tlp import TLPGate
 from tools.scrapers.base import ScraperConnector
 
@@ -46,6 +45,11 @@ _RE_FAMILLE = re.compile(
 
 
 class JoeSandboxConnector(ScraperConnector):
+    # Desactive : la recherche publique repond HTTP 403 (compte exige).
+    # Voir tools/scrapers/anyrun.py pour le raisonnement. Se reactive d'une
+    # ligne si la plateforme rouvre l'acces anonyme.
+    enabled = False
+
     name = "joesandbox"
     domain = "www.joesandbox.com"
     supports = {IOCType.HASH_MD5, IOCType.HASH_SHA1, IOCType.HASH_SHA256}

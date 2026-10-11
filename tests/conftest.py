@@ -7,9 +7,52 @@ legere, et contient exactement les indicateurs que l'on veut voir extraits.
 """
 from __future__ import annotations
 
+import atexit
+import os
+import shutil
+import tempfile
 from pathlib import Path
 
 import pytest
+
+# ---------------------------------------------------------------------
+# Isolation de l'environnement — AVANT tout import du projet
+# ---------------------------------------------------------------------
+# Ce bloc doit s'executer avant que `config` ne soit importe : config lit
+# l'environnement a l'import. Il garantit deux choses.
+#
+# 1. La suite n'ecrit JAMAIS dans l'etat reel de l'analyste. Auparavant, une
+#    execution des tests modifiait cache/*.db (le cache chiffre reel) et les
+#    sous-processus du protocole MCP ecrivaient dans reports/journal. Tout
+#    ce que le programme ecrit vit desormais dans un dossier jetable.
+#
+# 2. La suite ne depend plus du .env de la machine. Plusieurs tests de
+#    connecteurs ne passaient que parce que le poste de developpement
+#    possedait de vraies cles API : sur une machine neuve ou en integration
+#    continue, ces connecteurs se declaraient « sans cle » et les tests
+#    echouaient. Des cles factices rendent les resultats identiques partout —
+#    et comme load_dotenv() n'ecrase pas l'environnement existant, un .env
+#    reel ne peut plus fausser un test ni etre consomme par erreur.
+_ETAT = tempfile.mkdtemp(prefix="threat-intel-tests-")
+atexit.register(shutil.rmtree, _ETAT, ignore_errors=True)
+os.environ["THREAT_INTEL_STATE_DIR"] = _ETAT
+
+try:
+    from cryptography.fernet import Fernet
+    os.environ["CACHE_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
+except ImportError:                                   # pragma: no cover
+    pass
+
+for _nom in ("VIRUSTOTAL_API_KEY", "ABUSEIPDB_API_KEY", "SHODAN_API_KEY",
+             "OTX_API_KEY", "GREYNOISE_API_KEY", "MALSHARE_API_KEY",
+             "ABUSECH_AUTH_KEY", "PHISHTANK_APP_KEY",
+             "HYBRID_ANALYSIS_API_KEY"):
+    os.environ[_nom] = f"cle-factice-de-test-{_nom.lower()}"
+
+# Le narrateur externe est toujours coupe, quelle que soit la machine.
+os.environ["NARRATOR_ENABLED"] = "false"
+for _nom in ("NARRATOR_BASE_URL", "NARRATOR_MODEL", "NARRATOR_API_KEY"):
+    os.environ[_nom] = ""
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

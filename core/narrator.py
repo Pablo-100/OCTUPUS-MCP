@@ -127,6 +127,11 @@ async def _envoyer(body: dict, base: str, key: str,
             headers={"Authorization": f"Bearer {key}",
                      "Content-Type": "application/json"},
             max_wait=_TIMEOUT_S,
+            # L'adresse vient de la configuration de l'exploitant, pas d'une
+            # donnee non fiable : une instance locale (Ollama, llama.cpp) est
+            # l'option la plus respectueuse de la vie privee, et la garde
+            # SSRF — faite pour des URL venues d'ailleurs — la refusait.
+            trusted_endpoint=True,
         )
         if res.ok:
             texte = _extract(res.json)
@@ -157,17 +162,25 @@ INDISPONIBLE = (
 
 
 async def narrate(analysis: Analysis, *, gate: TLPGate | None = None) -> str | None:
-    """Produit un resume en francais, ou None si indisponible.
+    """Produit un resume en francais.
 
     Ne leve jamais en exploitation : une narration absente n'est pas une
     erreur d'analyse. Le verdict chiffre se suffit a lui-meme.
+
+    Retourne None quand la redaction n'a meme pas ete tentee — service
+    desactive ou non configure : il n'y a alors rien a expliquer. Quand
+    elle a ete tentee et a echoue, retourne a la place une phrase qui
+    nomme la cause, exactement comme `narrate_report()`. Les deux
+    chemins repondaient differemment a la meme situation, et le tableau
+    de bord affichait donc un vide muet pour les indicateurs et une
+    explication pour les rapports.
     """
     if not is_enabled():
         return None
 
     # Garde-fou 2 : cloisonnement. Un indicateur interne ne part pas chez
     # un tiers, meme pour une simple reformulation.
-    if analysis.ioc.tlp.rank >= TLPLevel.AMBER.rank:
+    if analysis.ioc.tlp.restricted:
         log.warning(
             "Redaction externe refusee : indicateur classifie %s.",
             analysis.ioc.tlp.value,
@@ -205,8 +218,13 @@ async def narrate(analysis: Analysis, *, gate: TLPGate | None = None) -> str | N
         "temperature": 0.2,
     }
 
-    texte, _ = await _envoyer(body, base, key, gate)
-    return texte
+    texte, motif = await _envoyer(body, base, key, gate)
+    if texte:
+        return texte
+    # Meme regle que pour les rapports : un bloc qui disparait sans un mot
+    # se lit comme une panne de l'outil. On dit ce qui manque, et surtout
+    # que le verdict chiffre, lui, est complet.
+    return INDISPONIBLE.format(motif=motif or "cause inconnue") if motif else None
 
 
 
@@ -255,7 +273,7 @@ async def narrate_report(kind: str, report: dict, *,
         return None
 
     # Garde-fou 2 : cloisonnement, identique a narrate().
-    if tlp.rank >= TLPLevel.AMBER.rank:
+    if tlp.restricted:
         log.warning("Redaction externe refusee : rapport classifie %s.", tlp.value)
         return (
             f"[Redaction externe non effectuee — rapport classifie "
@@ -312,6 +330,9 @@ async def narrate_report(kind: str, report: dict, *,
 _ELAGUER = {
     "raw", "raw_response", "data", "json", "strings", "sections",
     "pe_metadata", "csv_export", "report_path", "safe_payload_for_narration",
+    # Chemin absolu du fichier analyse : il contient le nom de l'utilisateur
+    # et l'arborescence du poste, et n'apporte rien a une phrase de synthese.
+    "path",
 }
 
 

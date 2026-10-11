@@ -72,7 +72,6 @@ class FeedIndex:
         """
         if not self.available:
             return None
-        from datetime import datetime, timezone
         return datetime.fromtimestamp(self.path.stat().st_mtime, tz=timezone.utc)
 
     def age_days(self) -> float | None:
@@ -114,6 +113,12 @@ def _load_spamhaus(path: Path) -> list[tuple]:
             nets.append((ipaddress.ip_network(line, strict=False), line))
         except ValueError:
             continue
+    if not nets:
+        # Un fichier sans une seule plage valide n'est pas « un feed vide » :
+        # c'est un fichier corrompu (page d'erreur enregistree a la place du
+        # flux). Le lire comme vide ferait repondre « aucune plage
+        # correspondante » a TOUT, en silence.
+        raise ValueError("aucune plage reseau lisible")
     return nets
 
 

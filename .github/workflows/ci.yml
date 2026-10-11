@@ -1,0 +1,30 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  hors-ligne:
+    # La suite hors ligne n'a besoin ni de cle d'API, ni de feeds, ni de
+    # reseau : tests/conftest.py fournit des cles factices et un dossier
+    # d'etat jetable. Elle tourne donc identiquement sur n'importe quelle
+    # machine — c'est la raison d'etre de cette isolation.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Analyse statique (noms indefinis, imports morts)
+        run: python -m pyflakes server.py config.py core cache tools dashboard scripts tests
+      - name: Tests hors ligne
+        run: python -m pytest -q -m "not network"

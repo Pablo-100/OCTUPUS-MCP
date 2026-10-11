@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
+from xml.sax.saxutils import escape as _x
 
 import config
 from core.models import Analysis
@@ -101,7 +102,7 @@ def generate(analyses: list[Analysis], *, out_path: str | Path | None = None,
         raise ValueError("Aucune analyse a inclure dans le rapport.")
 
     # Le rapport herite du niveau TLP le plus restrictif du lot.
-    tlp = max((a.ioc.tlp for a in analyses), key=lambda t: t.rank)
+    tlp = TLPLevel.strictest(*(a.ioc.tlp for a in analyses))
 
     out = Path(out_path) if out_path else (
         config.REPORTS_DIR /
@@ -135,9 +136,14 @@ def generate(analyses: list[Analysis], *, out_path: str | Path | None = None,
     ordered = sorted(analyses, key=lambda a: -a.score)
 
     # ---- Page de garde / resume executif ----------------------------
+    # Reportlab interprete le texte d'un Paragraph comme du balisage (<b>,
+    # <img src=...>). Titre, analyste et indicateurs viennent de l'exterieur :
+    # un « & » ou un « < » dans une URL faisait echouer TOUT le rapport, et
+    # une balise <img> faisait ouvrir au generateur un fichier local ou une
+    # adresse distante. Tout texte non fiable est echappe avant d'entrer ici.
     entete = Paragraph(
         f"Genere le {datetime.now(timezone.utc).strftime('%d/%m/%Y a %H:%M UTC')}"
-        + (f" — analyste : {analyst}" if analyst else ""), body)
+        + (f" — analyste : {_x(analyst)}" if analyst else ""), body)
 
     # Le logo est un ornement : son absence ne doit pas priver l'analyste
     # de son rapport. On retombe alors sur le titre seul.
@@ -154,7 +160,7 @@ def generate(analyses: list[Analysis], *, out_path: str | Path | None = None,
             logo = None
 
     if logo is not None:
-        marque = Table([[logo, [Paragraph(title, h1), entete]]],
+        marque = Table([[logo, [Paragraph(_x(title), h1), entete]]],
                        colWidths=[24 * mm, doc.width - 24 * mm])
         marque.setStyle(TableStyle([
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -164,7 +170,7 @@ def generate(analyses: list[Analysis], *, out_path: str | Path | None = None,
         ]))
         story.append(marque)
     else:
-        story.append(Paragraph(title, h1))
+        story.append(Paragraph(_x(title), h1))
         story.append(entete)
     story.append(Spacer(1, 6 * mm))
 
@@ -192,7 +198,7 @@ def generate(analyses: list[Analysis], *, out_path: str | Path | None = None,
             "obsoletes. Ces verdicts ne doivent pas fonder une decision de "
             "blocage sans revalidation.", body))
 
-    if tlp.rank >= TLPLevel.AMBER.rank:
+    if tlp.restricted:
         story.append(Spacer(1, 3 * mm))
         story.append(Paragraph(
             f"<b>{tlp.value} — NE PAS REDIFFUSER.</b> Certaines sources externes "
@@ -235,7 +241,7 @@ def generate(analyses: list[Analysis], *, out_path: str | Path | None = None,
 
     # ---- Detail par indicateur --------------------------------------
     for a in ordered[:40]:
-        story.append(Paragraph(f"Detail — {a.ioc.value}", h2))
+        story.append(Paragraph(f"Detail — {_x(a.ioc.value)}", h2))
 
         detail = [["Source", "Niveau", "Statut", "Score", "Poids"]]
         for r in sorted(a.results, key=lambda x: (not x.responded, -x.score)):
@@ -270,7 +276,7 @@ def generate(analyses: list[Analysis], *, out_path: str | Path | None = None,
         # datation.
         if getattr(a, "undated_sources", None):
             story.append(Spacer(1, 2 * mm))
-            noms = ", ".join(a.undated_sources)
+            noms = _x(", ".join(a.undated_sources))
             story.append(Paragraph(
                 "<b>Fraicheur inconnue</b> — "
                 f"{len(a.undated_sources)} source(s) ne datent pas leur "
@@ -284,28 +290,41 @@ def generate(analyses: list[Analysis], *, out_path: str | Path | None = None,
             story.append(Spacer(1, 2 * mm))
             story.append(Paragraph("<b>Rattachement MITRE ATT&amp;CK</b>", body))
             for t in a.mitre_techniques[:12]:
-                line = (f"{t['id']} — {t['name']}"
-                        + (f" [{t['tactic']}]" if t.get("tactic") else "")
-                        + f"<br/><i>priorite {t['priority']} : {t['basis']} "
-                        f"(source : {', '.join(t['sources']) or 'n/c'})</i>")
+                line = (f"{_x(t['id'])} — {_x(t['name'])}"
+                        + (f" [{_x(t['tactic'])}]" if t.get("tactic") else "")
+                        + f"<br/><i>priorite {t['priority']} : {_x(t['basis'])} "
+                        f"(source : {_x(', '.join(t['sources']) or 'n/c')})</i>")
                 if t.get("mitigations"):
-                    line += f"<br/>Mitigations : {', '.join(t['mitigations'][:3])}"
+                    line += ("<br/>Mitigations : "
+                             + _x(", ".join(t["mitigations"][:3])))
                 story.append(Paragraph(line, body))
 
         if a.degraded and a.degraded_notice:
             story.append(Spacer(1, 2 * mm))
             story.append(Paragraph(
-                a.degraded_notice.replace("\n", "<br/>"), mono))
+                _x(a.degraded_notice).replace("\n", "<br/>"), mono))
 
     # ---- Mentions ----------------------------------------------------
     story.append(Paragraph("Sources et attributions", h2))
     for line in ATTRIBUTIONS:
         story.append(Paragraph("• " + line, body))
     story.append(Spacer(1, 3 * mm))
+    # Ce que le pied de page affirme doit etre vrai de CE rapport. L'ancienne
+    # phrase — « seules les empreintes ont quitte le poste » — etait fausse
+    # des qu'une adresse, un domaine ou une URL figurait dans l'analyse : ces
+    # indicateurs sont, eux aussi, soumis aux sources.
+    restreints = [a for a in analyses if a.ioc.tlp.restricted]
+    sortie = (
+        "Aucun contenu de fichier n'a ete transmis a un tiers (REQ-S-01) : "
+        "seuls les indicateurs analyses (empreintes, adresses, noms de domaine, "
+        "URL) ont pu etre soumis aux sources externes consultees, selon le "
+        "niveau TLP de chacun."
+    )
+    if restreints:
+        sortie += (f" {len(restreints)} indicateur(s) classifie(s) TLP:AMBER ou "
+                   "TLP:RED n'ont ete soumis a aucune source externe.")
     story.append(Paragraph(
-        "Aucun contenu de fichier n'a ete transmis a un tiers lors de ces "
-        "analyses : seules les empreintes cryptographiques ont quitte le poste "
-        "(REQ-S-01). Les scores sont calcules par une fonction deterministe et "
+        sortie + " Les scores sont calcules par une fonction deterministe et "
         "reproductible, hors de tout modele de langage (REQ-S-08).", body))
 
     doc.build(story)

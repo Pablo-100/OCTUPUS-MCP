@@ -79,7 +79,7 @@ async def analyze_one(value: str, tlp: str | None, verbose: bool) -> int:
     print()
 
     if verbose:
-        coll = analysis.__dict__.get("_collection", {})
+        coll = analysis._collection
         print(f"  Niveaux interroges : {', '.join(coll.get('levels_used', [])) or 'aucun'}")
         if coll.get("stopped_early"):
             print("  Arret anticipe : verdict etabli avant les sources a quota.")

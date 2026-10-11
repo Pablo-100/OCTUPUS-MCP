@@ -40,7 +40,11 @@ class VirusTotalConnector(Connector):
     # dizaines de moteurs, pas l'avis d'un seul editeur.
     weight = 25
     cost = 1        # une unite de quota par interrogation
-    rate_limit = config.RateLimit(per_minute=4, per_day=500, min_interval_s=15.0)
+    # Quatre requetes par minute sur le palier gratuit : c'est la
+    # fenetre glissante qui le garantit. L'intervalle minimal n'est
+    # la que par politesse — l'allonger revenait a s'interdire la
+    # rafale que le fournisseur autorise.
+    rate_limit = config.RateLimit(per_minute=4, per_day=500, min_interval_s=1.0)
 
     def __init__(self) -> None:
         self.api_key = config.API_KEYS.virustotal
@@ -64,9 +68,9 @@ class VirusTotalConnector(Connector):
         if res.status == 404:
             return self.clean(evidence=["VirusTotal : objet inconnu de la base."])
         if res.status == 401:
-            return self.down("VirusTotal : cle API refusee.")
+            return self.down("VirusTotal : cle API refusee.", kind="auth_required")
         if res.status == 429:
-            return self.down("VirusTotal : quota epuise (429).")
+            return self.down("VirusTotal : quota epuise (429).", kind="quota_exceeded")
         if not res.ok:
             return self.down(res.error or "VirusTotal injoignable.")
 

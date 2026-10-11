@@ -234,6 +234,39 @@ def test_le_calcul_de_confiance_reste_refaisable_a_la_main():
     assert "x temporel" in texte, "la formule publiee doit citer le facteur"
 
 
+def test_les_quatre_facteurs_figurent_dans_la_sortie():
+    """Le produit doit etre refaisable depuis la SORTIE, pas seulement
+    depuis l'etat interne du moteur.
+
+    Le correlateur calculait bien le facteur temporel et le test
+    precedent le verifiait — mais la couche d'exposition n'en recopiait
+    que trois. Un lecteur du JSON qui multipliait couverture x
+    concordance x ampleur obtenait un produit superieur a la confiance
+    publiee, sans rien dans le bloc d'audit pour expliquer l'ecart : il
+    lui fallait aller lire le texte de l'explication.
+    """
+    from core import pipeline
+
+    a = correlator.correlate(_hash(), [
+        _src("anyrun", 0.95, SourceLevel.SCRAPING),
+        _src("virustotal", 0.8, SourceLevel.QUOTA_API,
+             MAINTENANT - timedelta(hours=3)),
+    ])
+    audit = pipeline.render(a, verbose=True)["audit"]
+
+    for cle in ("coverage", "concordance", "breadth", "temporal_factor"):
+        assert audit.get(cle) is not None, "facteur absent du bloc audit : " + cle
+
+    produit = (audit["coverage"] * audit["concordance"]
+               * audit["breadth"] * audit["temporal_factor"])
+    assert produit == pytest.approx(a.confidence, abs=0.002),         "les facteurs publies doivent redonner la confiance publiee"
+
+    # Ce qui permet de comprendre le facteur, pas seulement de le constater.
+    assert audit.get("temporal_coverage") is not None
+    assert audit.get("temporal_floor") is not None
+    assert "undated_sources" in audit,         "le lecteur doit pouvoir savoir QUELLES sources ne datent pas"
+
+
 def test_le_rapport_pdf_nomme_la_fraicheur_inconnue():
     """Demande explicitement : pas seulement le tableau de bord.
 

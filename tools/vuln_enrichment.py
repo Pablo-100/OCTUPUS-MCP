@@ -38,7 +38,11 @@ _SCORE_KEV_RANSOMWARE = 0.92
 _SCORE_EXPLOIT_PUBLIC = 0.5
 _SCORE_VULN_ONLY = 0.15
 
-_MAX_NVD_LOOKUPS = 8
+# Les fiches NVD decorent le rapport, elles ne font pas le verdict : trois
+# suffisent a qualifier le risque, et le temps total est borne (voir
+# nvd.enrich_cves).
+_MAX_NVD_LOOKUPS = 3
+_BUDGET_NVD_S = 8.0
 
 
 def _collect_cves(results: list[SourceResult]) -> list[str]:
@@ -86,7 +90,8 @@ async def enrich(ioc: IOC, results: list[SourceResult],
     )
     details: list[dict] = []
     try:
-        details = await nvd.enrich_cves(prioritaires, limit=_MAX_NVD_LOOKUPS)
+        details = await nvd.enrich_cves(prioritaires, limit=_MAX_NVD_LOOKUPS,
+                                        gate=gate, budget_s=_BUDGET_NVD_S)
     except Exception as exc:
         log.info("NVD indisponible : %s", type(exc).__name__)
 
@@ -123,6 +128,14 @@ async def enrich(ioc: IOC, results: list[SourceResult],
             f"{len(cves)} vulnerabilite(s) exposee(s), aucune au catalogue "
             "d'exploitation active ni pourvue d'exploit public connu."
         )
+
+    # Une vulnerabilite exposee dit que la machine est une VICTIME possible,
+    # pas qu'elle est hostile. Le signal entre dans la formule (poids 10, et
+    # silence abattu) parce qu'il eclaire le risque, mais il ne doit jamais
+    # se lire comme une accusation : on le dit dans la preuve elle-meme.
+    evidence.append(
+        "Lecture : une vulnerabilite exposee designe une machine "
+        "potentiellement compromise ou compromettable — pas un attaquant.")
 
     critiques = [d for d in details if (d.get("cvss_score") or 0) >= 9.0]
     if critiques:

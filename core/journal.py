@@ -27,7 +27,14 @@ Consequences, toutes prises en compte :
   * les analyses classees TLP:AMBER et TLP:RED y figurent : elles sont
     LOCALES par nature, et les exclure priverait justement l'analyste du
     compte rendu des cas les plus sensibles. Le cloisonnement interdit la
-    sortie vers un tiers, pas la tenue d'un registre local.
+    sortie vers un tiers, pas la tenue d'un registre local. Mais elles n'y
+    sont JAMAIS EN CLAIR : chaque ligne AMBER ou RED est chiffree avec la
+    cle du cache (Fernet, cle dans le trousseau du systeme). Le cache etait
+    chiffre pour que la base ne revele pas ce que la defense a vu ; laisser
+    les memes indicateurs lisibles dans un fichier voisin annulait cette
+    protection. Les niveaux CLEAR et GREEN, deja partis vers des sources
+    publiques, restent lisibles : un journal qu'on peut parcourir au
+    `grep` garde son interet pour eux.
 
 Format : JSON Lines. Une ligne se lit sans charger tout le fichier, et
 une ecriture interrompue ne corrompt que sa propre ligne.
@@ -36,12 +43,13 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import threading
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import config
+from cache.database import get_fernet
+from core.tlp import TLPLevel
 
 log = logging.getLogger("threat_intel.journal")
 
@@ -68,15 +76,55 @@ def enregistrer(analyses: list) -> int:
     try:
         DOSSIER.mkdir(parents=True, exist_ok=True)
         chemin = _fichier()
+        ecrites = 0
         with _VERROU:
             with open(chemin, "a", encoding="utf-8") as fh:
                 for a in analyses:
-                    fh.write(json.dumps(_ligne(a), ensure_ascii=False,
+                    # Echec PAR LIGNE : si le chiffrement d'une analyse
+                    # sensible est impossible (trousseau indisponible), cette
+                    # ligne-la n'est pas ecrite — jamais en clair — mais les
+                    # autres le sont. Une exception remontant jusqu'ici
+                    # abandonnait tout le lot, lignes CLEAR comprises.
+                    try:
+                        scellee = _sceller(_ligne(a))
+                    except Exception as exc:
+                        log.warning("Journal : une ligne n'a pas pu etre "
+                                    "ecrite en toute securite (%s).",
+                                    type(exc).__name__)
+                        continue
+                    fh.write(json.dumps(scellee, ensure_ascii=False,
                                         default=str) + "\n")
-        return len(analyses)
+                    ecrites += 1
+        return ecrites
     except Exception as exc:
         log.warning("Journal indisponible : %s", type(exc).__name__)
         return 0
+
+
+def _sceller(ligne: dict) -> dict:
+    """Chiffre une ligne classifiee AMBER ou RED ; laisse les autres en l'etat.
+
+    Seuls l'horodatage et le niveau restent lisibles : de quoi trier, purger
+    et compter, rien de plus.
+    """
+    niveau = TLPLevel.parse_prudent(ligne.get("tlp"))   # illisible : RED
+    if not niveau.restricted:
+        return ligne
+    jeton = get_fernet().encrypt(
+        json.dumps(ligne, ensure_ascii=False, default=str).encode("utf-8"))
+    return {"at": ligne.get("at"), "tlp": niveau.value,
+            "enc": jeton.decode("ascii")}
+
+
+def _ouvrir(entree: dict) -> dict | None:
+    """Dechiffre une ligne scellee. None si la cle ne correspond plus."""
+    if "enc" not in entree:
+        return entree
+    try:
+        clair = get_fernet().decrypt(entree["enc"].encode("ascii"))
+        return json.loads(clair.decode("utf-8"))
+    except Exception:
+        return None
 
 
 def _ligne(analyse) -> dict:
@@ -124,10 +172,17 @@ def lire(jour: date | None = None) -> list[dict]:
                 if not ligne:
                     continue
                 try:
-                    entrees.append(json.loads(ligne))
+                    brute = json.loads(ligne)
                 except json.JSONDecodeError:
                     log.info("Journal %s : ligne %d illisible, ignoree.",
                              chemin.name, numero)
+                    continue
+                entree = _ouvrir(brute)
+                if entree is None:
+                    log.info("Journal %s : ligne %d chiffree avec une autre "
+                             "cle, ignoree.", chemin.name, numero)
+                    continue
+                entrees.append(entree)
     except OSError as exc:
         log.warning("Journal %s illisible : %s", chemin.name, exc)
         return []

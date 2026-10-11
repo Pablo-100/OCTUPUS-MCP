@@ -32,7 +32,7 @@ _SUSPECT_PORTS = {
     6379: "Redis sans authentification", 27017: "MongoDB expose",
     9200: "Elasticsearch expose", 11211: "Memcached expose",
     4444: "port Metasploit courant", 1080: "proxy SOCKS",
-    8080: "proxy HTTP alternatif", 50050: "Cobalt Strike (port par defaut)",
+    50050: "Cobalt Strike (port par defaut)",
 }
 
 
@@ -100,10 +100,10 @@ class InternetDBConnector(Connector):
                      for h in (payload.get("hostnames") or [])][:10]
 
         score, notes = _assess(ports, vulns, tags)
-        # Shodan date ses scans : une exposition relevee il y a trois mois
-        # ne vaut pas celle d'hier, et le moteur doit pouvoir en tenir
-        # compte au lieu de tout traiter comme actuel.
-        vu_le = parse_date(payload.get("last_update"))
+        # InternetDB ne date pas ses reponses : ses champs se limitent a
+        # cpes, hostnames, ip, ports, tags et vulns. Aucune date n'est donc
+        # transmise au moteur, qui traitera l'observation comme actuelle
+        # faute de mieux — et le dira dans la couverture temporelle.
         data = {
             "ports": sorted(ports)[:40],
             "port_count": len(ports),
@@ -152,6 +152,10 @@ class ShodanConnector(Connector):
                 for t in (payload.get("tags") or [])][:15]
 
         score, notes = _assess(ports, vulns, tags)
+        # Shodan date ses scans : une exposition relevee il y a trois mois
+        # ne vaut pas celle d'hier, et le moteur doit pouvoir en tenir
+        # compte au lieu de tout traiter comme actuel.
+        vu_le = parse_date(payload.get("last_update"))
         data = {
             "ports": sorted(ports)[:40],
             "port_count": len(ports),

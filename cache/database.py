@@ -19,13 +19,13 @@ stockes a part, dans une base non exportable (REQ-S-03).
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import logging
 import os
 import sqlite3
 import threading
 import time
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -110,6 +110,22 @@ def _load_or_create_key() -> bytes:
     return key
 
 
+_fernet_partage: Fernet | None = None
+
+
+def get_fernet() -> Fernet:
+    """Chiffreur partage, construit sur la MEME cle que le cache.
+
+    Le journal des analyses s'en sert pour ne jamais ecrire en clair un
+    indicateur classifie TLP:AMBER ou TLP:RED : une seule cle a proteger,
+    une seule a perdre.
+    """
+    global _fernet_partage
+    if _fernet_partage is None:
+        _fernet_partage = Fernet(_load_or_create_key())
+    return _fernet_partage
+
+
 class ThreatCache:
     """Cache chiffre, a duree de vie differenciee par type d'IOC."""
 
@@ -119,7 +135,15 @@ class ThreatCache:
                                 else "threat_cache.db")
         )
         self.restricted = restricted
-        self._fernet = Fernet(_load_or_create_key())
+        cle = _load_or_create_key()
+        self._fernet = Fernet(cle)
+        # Cle d'identification des entrees, DERIVEE de la cle de chiffrement
+        # par un contexte distinct : les condensats d'indicateurs ne sont
+        # donc calculables que par qui possede la cle. Un SHA-256 nu d'une
+        # adresse IPv4 se retrouve par force brute en quelques secondes
+        # (2^32 candidats) : la base, meme chiffree, aurait revele quelles
+        # adresses ont ete investiguees. Un HMAC ne le permet pas.
+        self._cle_id = hashlib.sha256(b"threat-intel/ioc-id/v1|" + cle).digest()
         self._local = threading.local()
         self._init_schema()
 
@@ -180,23 +204,36 @@ class ThreatCache:
             # Cle changee ou entree corrompue : on ignore, on ne casse pas.
             return None
 
-    @staticmethod
-    def _key(ioc_value: str, source: str) -> str:
-        raw = f"{source}|{ioc_value.lower()}".encode("utf-8")
-        return hashlib.sha256(raw).hexdigest()
+    def _key(self, ioc_value: str, source: str, level: str | None = None) -> str:
+        """Condensat identifiant une entree de cache.
 
-    @staticmethod
-    def _ioc_hash(ioc_value: str) -> str:
+        Le NIVEAU fait partie de l'identite. Deux connecteurs peuvent
+        porter le meme nom a des niveaux differents — malwarebazaar et
+        urlhaus existent en feed local ET en interface programmable. Sans
+        le niveau, ils partageaient la meme entree : le second appele
+        recevait le verdict du premier, avec sa preuve, tout en pesant une
+        seconde fois dans le score. Le moteur croyait a la convergence de
+        deux sources la ou il n'y avait qu'une observation.
+
+        Sans niveau, l'ancienne forme est conservee : les appels directs
+        (tests, invalidation manuelle) gardent leur comportement.
+        """
+        identite = f"{source}@{level}" if level else source
+        raw = f"{identite}|{ioc_value.lower()}".encode("utf-8")
+        return hmac.new(self._cle_id, raw, hashlib.sha256).hexdigest()
+
+    def _ioc_hash(self, ioc_value: str) -> str:
         """Condensat de l'indicateur seul, toutes sources confondues.
 
         Permet de retrouver toutes les entrees d'un meme IOC sans jamais
         ecrire sa valeur en clair sur le disque.
         """
-        return hashlib.sha256(ioc_value.lower().encode("utf-8")).hexdigest()
+        return hmac.new(self._cle_id, ioc_value.lower().encode("utf-8"),
+                        hashlib.sha256).hexdigest()
 
     # -- lecture / ecriture -------------------------------------------
-    def get(self, ioc_value: str, source: str, *, allow_stale: bool = False
-            ) -> tuple[Any, float] | None:
+    def get(self, ioc_value: str, source: str, *, allow_stale: bool = False,
+            level: str | None = None) -> tuple[Any, float] | None:
         """Retourne (charge, age_en_secondes) ou None.
 
         `allow_stale` sert au mode degrade : hors ligne, une entree
@@ -205,7 +242,7 @@ class ThreatCache:
         """
         row = self._conn.execute(
             "SELECT payload, created_at, expires_at FROM cache_entries WHERE key = ?",
-            (self._key(ioc_value, source),),
+            (self._key(ioc_value, source, level),),
         ).fetchone()
         if row is None:
             return None
@@ -221,7 +258,7 @@ class ThreatCache:
 
     def set(self, ioc_value: str, source: str, payload: Any,
             *, ioc_type: IOCType | str = IOCType.UNKNOWN,
-            ttl: int | None = None) -> None:
+            ttl: int | None = None, level: str | None = None) -> None:
         """Ecrit une entree chiffree, avec le TTL du type d'IOC."""
         t = ioc_type.value if isinstance(ioc_type, IOCType) else str(ioc_type)
         if ttl is None:
@@ -233,7 +270,7 @@ class ThreatCache:
             "INSERT OR REPLACE INTO cache_entries "
             "(key, ioc_hash, ioc_type, source, payload, created_at, expires_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (self._key(ioc_value, source), self._ioc_hash(ioc_value), t, source,
+            (self._key(ioc_value, source, level), self._ioc_hash(ioc_value), t, source,
              self._encrypt(payload), now, now + ttl),
         )
         self._conn.commit()
@@ -246,9 +283,13 @@ class ThreatCache:
         obsoletes.
         """
         if source:
+            # Suppression par indicateur ET source, non par clef : depuis
+            # que la clef porte le niveau, une meme source peut avoir
+            # plusieurs entrees. Purger « malwarebazaar » doit les purger
+            # toutes, feed local comme interface programmable.
             cur = self._conn.execute(
-                "DELETE FROM cache_entries WHERE key = ?",
-                (self._key(ioc_value, source),))
+                "DELETE FROM cache_entries WHERE ioc_hash = ? AND source = ?",
+                (self._ioc_hash(ioc_value), source))
         else:
             cur = self._conn.execute(
                 "DELETE FROM cache_entries WHERE ioc_hash = ?",
@@ -268,8 +309,7 @@ class ThreatCache:
         self._conn.execute(
             "INSERT INTO audit_log (at, ioc_hash, ioc_type, source, tlp, outcome) "
             "VALUES (?, ?, ?, ?, ?, ?)",
-            (time.time(),
-             hashlib.sha256(ioc_value.lower().encode()).hexdigest(),
+            (time.time(), self._ioc_hash(ioc_value),
              t, source, tlp, outcome),
         )
         self._conn.commit()

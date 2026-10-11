@@ -25,6 +25,9 @@ reports/
 *.pdf
 !docs/**/*.pdf
 
+# ---- Captures d'ecran pour le rapport (produites a la demande) ----
+captures/
+
 # ---- Echantillons d'analyse (peuvent etre malveillants) ----
 samples/
 *.exe

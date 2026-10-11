@@ -22,6 +22,7 @@ from aiohttp import web
 
 import config
 import server as mcp_server
+from core.tlp import TLPLevel
 
 log = logging.getLogger("octupus.pro")
 
@@ -112,7 +113,13 @@ async def api_upload(request: web.Request) -> web.Response:
                 except ValueError:
                     pass
             elif champ.name == "file":
-                nom_reel = Path(champ.filename or "recu.bin").name
+                # Le nom vient du navigateur. Seul le nom de base est garde, et
+                # les caracteres que Windows interprete (« : » ouvre un flux de
+                # donnees alternatif NTFS, « ? » et « * » sont des jokers) sont
+                # remplaces : le fichier temporaire ne doit pas pouvoir
+                # designer autre chose que lui-meme.
+                nom_reel = re.sub(r'[^\w.\- ]', "_",
+                                  Path(champ.filename or "recu.bin").name)[:120] or "recu.bin"
                 marque = datetime.datetime.now().strftime("%H%M%S%f")
                 cible = TEMPORAIRE / f"{marque}_{nom_reel}"
                 total = 0
@@ -198,6 +205,12 @@ async def api_analyze_list(request: web.Request) -> web.Response:
     tlp = corps.get("tlp", "CLEAR")
     if not brut.strip():
         return _json({"error": "Empty list."}, 400)
+    # Un niveau illisible est refuse net : il ne doit pas faire echouer les
+    # indicateurs un par un avec un message sans rapport.
+    try:
+        TLPLevel.parse(tlp)
+    except ValueError as exc:
+        return _json({"error": "Invalid TLP level.", "detail": str(exc)}, 400)
 
     from core import pipeline
 

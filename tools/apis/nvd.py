@@ -10,12 +10,15 @@ consommateurs sans cle de rester en deca de ce seuil.
 """
 from __future__ import annotations
 
+import asyncio
 import re
+import time
 
 from config import SourceLevel
 from cache.database import get_cache
 from core.http_client import client
 from core.sanitizer import sanitize_text
+from core.tlp import TLPGate
 
 ENDPOINT = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 _RE_CVE = re.compile(r"^CVE-\d{4}-\d{4,7}$", re.IGNORECASE)
@@ -41,7 +44,7 @@ def _severity_from_metrics(metrics: dict) -> tuple[str, float | None]:
     return "", None
 
 
-async def lookup_cve(cve_id: str) -> dict | None:
+async def lookup_cve(cve_id: str, gate: TLPGate | None = None) -> dict | None:
     """Fiche resumee d'un CVE, ou None si introuvable.
 
     Le resultat est mis en cache 30 jours : interroger le NVD pour la
@@ -58,7 +61,7 @@ async def lookup_cve(cve_id: str) -> dict | None:
         return cached[0]
 
     res = await client.get(
-        ENDPOINT, source="nvd", level=SourceLevel.FREE_API,
+        ENDPOINT, source="nvd", level=SourceLevel.FREE_API, gate=gate,
         params={"cveId": cve_id}, max_wait=10.0,
     )
     if not res.ok:
@@ -87,16 +90,34 @@ async def lookup_cve(cve_id: str) -> dict | None:
     return record
 
 
-async def enrich_cves(cve_ids: list[str], *, limit: int = 8) -> list[dict]:
-    """Enrichit une liste de CVE, en bornant le nombre de requetes.
+async def enrich_cves(cve_ids: list[str], *, limit: int = 8,
+                      gate: TLPGate | None = None,
+                      budget_s: float | None = None) -> list[dict]:
+    """Enrichit une liste de CVE, en bornant le nombre de requetes ET le temps.
 
-    La borne evite qu'un hote exposant quarante vulnerabilites ne declenche
-    quarante requetes a 6 secondes d'intervalle : les plus severes suffisent
-    a qualifier le risque.
+    La borne de nombre evite qu'un hote exposant quarante vulnerabilites ne
+    declenche quarante requetes a 6 secondes d'intervalle : les plus severes
+    suffisent a qualifier le risque.
+
+    `budget_s` borne la DUREE TOTALE. Les fiches NVD ne font que decorer le
+    rapport (gravite, description) : le score n'en depend pas. Or la cadence
+    imposee au NVD (6 s entre deux requetes) faisait attendre jusqu'a 48 s
+    une analyse dont le verdict etait connu depuis longtemps — mesure sur une
+    adresse exposant 30 CVE. Passe le budget, on rend ce qu'on a ; les fiches
+    deja en cache (30 jours) sont servies sans attente.
     """
+    debut = time.monotonic()
     out: list[dict] = []
     for cve_id in list(dict.fromkeys(cve_ids))[:limit]:
-        record = await lookup_cve(cve_id)
+        reste = None
+        if budget_s is not None:
+            reste = budget_s - (time.monotonic() - debut)
+            if reste <= 0:
+                break
+        try:
+            record = await asyncio.wait_for(lookup_cve(cve_id, gate), reste)
+        except asyncio.TimeoutError:
+            break
         if record:
             out.append(record)
     out.sort(key=lambda r: r.get("cvss_score") or 0.0, reverse=True)

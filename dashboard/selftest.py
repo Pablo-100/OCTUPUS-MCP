@@ -11,7 +11,7 @@ cahier des charges soit lisible sans explication orale.
 from __future__ import annotations
 
 import ast
-import asyncio
+import contextvars
 import pathlib
 import re
 import time
@@ -121,11 +121,12 @@ def _controles_code() -> list[dict]:
             "Invalides : " + ", ".join(mauvais)))
 
     # Secrets hors du dépôt
-    env = RACINE / ".env"
+    present = (RACINE / ".env").exists()
     ignore = ".env" in (RACINE / ".gitignore").read_text(encoding="utf-8")
     out.append(
         _ok("Secrets exclus du versionnement", "REQ-S-02",
-            ".env est présent et exclu par .gitignore.",
+            ".env est présent et exclu par .gitignore." if present
+            else "Aucun .env local ; l'exclusion est néanmoins en place.",
             "posé avant le premier commit")
         if ignore else
         _ko("Secrets exclus du versionnement", "REQ-S-02",
@@ -262,6 +263,117 @@ def _controles_gardes() -> list[dict]:
 
 
 # ---------------------------------------------------------------------
+# 3 bis. Garanties qui ne se verifient pas en lisant le code
+# ---------------------------------------------------------------------
+# Un controle qui inspecte une fonction isolee ne voit pas ce qui se passe
+# AUX JOINTURES. Les trois ci-dessous rejouent le chemin reel.
+_SURVEILLE: contextvars.ContextVar = contextvars.ContextVar("surveille", default=None)
+
+
+async def _controle_zero_sortie() -> list[dict]:
+    """TLP:RED promet zero sortie reseau : y compris resolution DNS et sonde.
+
+    Deux fonctions sont enveloppees de maniere TRANSPARENTE (elles rendent le
+    meme resultat) et notent leur appel seulement s'il vient de la tache qui
+    s'est mise sous surveillance : une analyse lancee en parallele depuis un
+    autre onglet ne declenche donc aucune fausse alerte.
+    """
+    appels: list[str] = []
+    resolve, sonde = validators._resolve, degraded_mode.check_connectivity
+
+    def resolve_trace(*a, **k):
+        journal = _SURVEILLE.get()
+        if journal is not None:
+            journal.append("resolution DNS")
+        return resolve(*a, **k)
+
+    async def sonde_tracee(*a, **k):
+        journal = _SURVEILLE.get()
+        if journal is not None:
+            journal.append("sonde de connectivite")
+        return await sonde(*a, **k)
+
+    validators._resolve = resolve_trace
+    degraded_mode.check_connectivity = sonde_tracee
+    jeton = _SURVEILLE.set(appels)
+    try:
+        for valeur in ("http://hote-confidentiel.invalid/x", "45.33.32.156",
+                       "interne-confidentiel.example.org"):
+            await pipeline.analyze_ioc(valeur, tlp="RED")
+    finally:
+        _SURVEILLE.reset(jeton)
+        validators._resolve = resolve
+        degraded_mode.check_connectivity = sonde
+
+    if appels:
+        return [_ko("TLP:RED : zéro sortie réseau", "REQ-S-03",
+                    "Tentatives observées : " + ", ".join(sorted(set(appels))))]
+    return [_ok("TLP:RED : zéro sortie réseau", "REQ-S-03",
+                "Ni résolution DNS de l'hôte analysé, ni sonde de connectivité : "
+                "rien n'a été tenté vers l'extérieur.",
+                "3 indicateurs analysés, 0 tentative")]
+
+
+def _controle_confinement() -> list[dict]:
+    """Un rapport ne s'ecrit que dans reports/."""
+    import server
+
+    # Des chemins hostiles qui le sont SUR CETTE MACHINE : « C:/Windows/... »
+    # n'est pas un chemin absolu sous Linux, « /etc/... » n'en est pas un sous
+    # Windows.
+    import os
+    import tempfile
+    hostiles = [
+        "../evasion.pdf",
+        str(pathlib.Path(tempfile.gettempdir()) / "evasion.pdf"),
+        "C:/Windows/System32/x.pdf" if os.name == "nt" else "/etc/cron.d/x.pdf",
+    ]
+    refuses = 0
+    for hors in hostiles:
+        try:
+            server._confiner_aux_rapports(hors)
+        except validators.ValidationError:
+            refuses += 1
+    if refuses == len(hostiles):
+        return [_ok("Rapports confinés à reports/", "REQ-S-01",
+                    "Un chemin de sortie hors du dossier des rapports est "
+                    "refusé : aucun fichier existant ne peut être écrasé.",
+                    f"{refuses}/{len(hostiles)} chemins hostiles refusés")]
+    return [_ko("Rapports confinés à reports/", "REQ-S-01",
+                f"{len(hostiles) - refuses} chemin(s) hostile(s) accepté(s).")]
+
+
+async def _controle_tableau_de_bord() -> list[dict]:
+    """Le tableau de bord n'est pas joignable depuis une autre page web."""
+    from aiohttp import web
+    from aiohttp.test_utils import make_mocked_request
+    from dashboard import app as tableau
+
+    async def _gestionnaire(_):
+        return web.Response(text="ok")
+
+    async def statut(**entetes) -> int:
+        requete = make_mocked_request("GET", "/api/status", headers=entetes)
+        return (await tableau.securite(requete, _gestionnaire)).status
+
+    hostile = await statut(Host="pirate.example.net:8420")
+    etranger = await statut(Host="127.0.0.1:8420", Origin="http://pirate.example.net")
+    inter_sites = await statut(Host="127.0.0.1:8420",
+                               **{"Sec-Fetch-Site": "cross-site"})
+    legitime = await statut(Host="127.0.0.1:8420")
+
+    if (hostile, etranger, inter_sites, legitime) == (403, 403, 403, 200):
+        return [_ok("Tableau de bord fermé aux autres pages web", "REQ-S-05",
+                    "Un nom d'hôte étranger (DNS rebinding), une origine "
+                    "étrangère ou une requête inter-sites sont refusés ; la "
+                    "page elle-même passe.",
+                    "3 requêtes hostiles refusées, 1 légitime acceptée")]
+    return [_ko("Tableau de bord fermé aux autres pages web", "REQ-S-05",
+                f"hôte {hostile}, origine {etranger}, inter-sites {inter_sites}, "
+                f"légitime {legitime} (attendu 403/403/403/200).")]
+
+
+# ---------------------------------------------------------------------
 # 4. Données locales
 # ---------------------------------------------------------------------
 def _controles_donnees() -> list[dict]:
@@ -379,8 +491,10 @@ async def run() -> dict:
                               "code source lui-même", _controles_code()),
         ("Moteur de score", "Reproductibilité, résistance à l'injection, "
                             "corrections anti-faux-positifs", _controles_moteur()),
-        ("Gardes de sortie réseau", "SSRF et cloisonnement TLP, vérifiés "
-                                    "avant toute requête", _controles_gardes()),
+        ("Gardes de sortie réseau", "SSRF, cloisonnement TLP, périmètre des "
+                                    "écritures et accès au tableau de bord",
+         _controles_gardes() + await _controle_zero_sortie()
+         + _controle_confinement() + await _controle_tableau_de_bord()),
         ("Données locales", "Feeds, référentiel MITRE et index de "
                             "vulnérabilités", _controles_donnees()),
     ]

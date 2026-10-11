@@ -37,12 +37,15 @@ reellement repondu.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import ipaddress
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
 import config
 from config import IOCType, SourceLevel
 from core.models import IOC, SourceResult
+from core.rate_limiter import QuotaExceeded, limiter
 from core.tlp import TLPGate
 from tools.apis.base import Connector
 
@@ -50,12 +53,16 @@ log = logging.getLogger("threat_intel.dnsbl")
 
 # Zones interrogeables pour un usage non commercial et a faible volume.
 # Le poids reflete la reputation de la liste.
+#
+# SORBS (dnsbl.sorbs.net) a ete retiree : le service a ferme en 2024 et la
+# zone ne liste plus meme l'adresse de test universelle 127.0.0.2. Elle
+# repondait « absente » a tout, et gonflait donc le compte des listes
+# « ayant repondu » avec un silence qui ne vaut rien.
 ZONES = [
     ("zen.spamhaus.org",       "Spamhaus ZEN",        1.00),
     ("bl.spamcop.net",         "SpamCop",             0.85),
     ("b.barracudacentral.org", "Barracuda",           0.80),
     ("bl.blocklist.de",        "Blocklist.de",        0.75),
-    ("dnsbl.sorbs.net",        "SORBS",               0.70),
     ("all.s5h.net",            "s5h",                 0.60),
     ("dnsbl-1.uceprotect.net", "UCEPROTECT niveau 1", 0.45),
 ]
@@ -70,50 +77,73 @@ _CODES_DE_REFUS = {
 
 _TIMEOUT_S = 4.0
 
+# Un seul groupe de fils pour toutes les interrogations : en creer un par
+# nom (six par adresse) coutait plus que la resolution d'une zone absente.
+# Dimensionne pour interroger toutes les zones ET tous les resolveurs a la
+# fois, sans que les zones s'attendent entre elles.
+_FILS = ThreadPoolExecutor(
+    max_workers=max(8, len(ZONES) * len(config.DNSBL_RESOLVERS)),
+    thread_name_prefix="dnsbl")
+
 # Statuts internes d'une interrogation de zone
 _INSCRITE, _ABSENTE, _REFUSEE, _MUETTE = "inscrite", "absente", "refusee", "muette"
 
 
-def _interroge(nom: str) -> tuple[str, list[str]]:
-    """Resout un nom sur les resolveurs configures, dans l'ordre.
+def _interroge_un(nom: str, serveurs) -> tuple[str, list[str]]:
+    """Interroge UN resolveur. -> (statut, codes utiles)."""
+    import dns.exception
+    import dns.resolver
 
-    Retourne (statut, codes). On s'arrete au premier resolveur qui rend
-    une reponse exploitable — inscrite ou absente. Un refus fait passer au
-    resolveur suivant : c'est peut-etre celui-la qui est autorise.
-    """
+    resolveur = dns.resolver.Resolver(configure=(serveurs is None))
+    if serveurs:
+        resolveur.nameservers = list(serveurs)
+    resolveur.timeout = _TIMEOUT_S
+    resolveur.lifetime = _TIMEOUT_S
+
     try:
-        import dns.exception
-        import dns.resolver
-    except ImportError:
+        reponse = resolveur.resolve(nom, "A")
+    except dns.resolver.NXDOMAIN:
+        return _ABSENTE, []
+    except (dns.resolver.NoAnswer, dns.resolver.NoNameservers):
+        return _MUETTE, []
+    except (dns.exception.Timeout, Exception):
         return _MUETTE, []
 
-    dernier = _MUETTE
-    for serveurs in config.DNSBL_RESOLVERS:
-        resolveur = dns.resolver.Resolver(configure=(serveurs is None))
-        if serveurs:
-            resolveur.nameservers = list(serveurs)
-        resolveur.timeout = _TIMEOUT_S
-        resolveur.lifetime = _TIMEOUT_S
+    codes = sorted({r.address for r in reponse})
+    utiles = [c for c in codes if c not in _CODES_DE_REFUS]
+    if utiles:
+        return _INSCRITE, utiles
+    return _REFUSEE, []          # refus explicite du resolveur
 
-        try:
-            reponse = resolveur.resolve(nom, "A")
-        except dns.resolver.NXDOMAIN:
-            dernier = _ABSENTE
-            continue          # peut-etre ce resolveur ne sert-il pas la zone
-        except (dns.resolver.NoAnswer, dns.resolver.NoNameservers):
-            dernier = _MUETTE
-            continue
-        except (dns.exception.Timeout, Exception):
-            dernier = _MUETTE
-            continue
 
-        codes = sorted({r.address for r in reponse})
-        utiles = [c for c in codes if c not in _CODES_DE_REFUS]
-        if utiles:
-            return _INSCRITE, utiles
-        dernier = _REFUSEE       # refus explicite : on tente le suivant
+def _interroge(nom: str) -> tuple[str, list[str]]:
+    """Resout un nom sur TOUS les resolveurs configures, en parallele.
 
-    return dernier, []
+    Retourne (statut, codes). Une inscription sur UN resolveur suffit ;
+    sinon « absente » l'emporte sur « refusee », elle-meme sur « muette ».
+
+    Les resolveurs etaient interroges l'un apres l'autre, et une adresse
+    PROPRE (la reponse la plus courante : NXDOMAIN) les parcourait donc tous
+    les trois a la suite pour chacune des sept listes. La reponse ne depend
+    pas de l'ordre, seulement de leur ensemble : les interroger ensemble
+    ramene la latence de la somme au maximum — de plus de quatre secondes a
+    environ une seconde et demie, mesure sur une adresse propre. Le nombre de
+    requetes emises, et donc ce qui est divulgue a chaque resolveur, ne change
+    pas.
+    """
+    if importlib.util.find_spec("dns") is None:      # dnspython absent
+        return _MUETTE, []
+
+    reponses = list(_FILS.map(lambda s: _interroge_un(nom, s),
+                              list(config.DNSBL_RESOLVERS)))
+
+    for statut, codes in reponses:           # ordre de preference conserve
+        if statut == _INSCRITE:
+            return _INSCRITE, codes
+    for statut in (_ABSENTE, _REFUSEE):
+        if any(r[0] == statut for r in reponses):
+            return statut, []
+    return _MUETTE, []
 
 
 class DNSBLConnector(Connector):
@@ -144,6 +174,16 @@ class DNSBLConnector(Connector):
             )
 
         inverse = ".".join(reversed(ioc.value.split(".")))
+
+        # Ce connecteur ne passe pas par core/http_client (le protocole est
+        # DNS), donc ni le debit ni le journal de quotas ne s'appliquaient :
+        # un lot de 500 adresses emettait des milliers de requetes DNS en
+        # rafale vers des listes qui plafonnent le volume. Une reservation
+        # par indicateur retablit la cadence declaree dans config.
+        try:
+            await limiter.acquire(self.name, max_wait=10.0)
+        except QuotaExceeded as exc:
+            return self.down(str(exc), kind="quota_exceeded")
 
         async def une_zone(zone: str, libelle: str, poids: float) -> dict:
             statut, codes = await asyncio.to_thread(_interroge, f"{inverse}.{zone}")

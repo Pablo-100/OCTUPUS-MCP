@@ -221,6 +221,27 @@ async def test_panne_du_service_ne_casse_rien(monkeypatch):
         return HTTPResult(ok=False, status=503, error="service indisponible")
 
     monkeypatch.setattr(narrator.client, "post", _en_panne)
+    texte = await narrator.narrate(_analyse())
+
+    # L'analyse n'est pas cassee : la fonction rend la main sans lever.
+    # Mais elle ne rend pas le vide non plus. Un bloc de narration qui
+    # disparait sans un mot se lit comme une panne de l'outil entier ;
+    # l'utilisateur doit savoir que SEULE la redaction manque.
+    assert texte is not None
+    assert "indisponible" in texte.lower()
+    assert "service indisponible" in texte, "la cause doit etre nommee"
+    assert "correlator" in texte, (
+        "et le lecteur doit apprendre que le score, lui, est complet")
+
+
+@pytest.mark.asyncio
+async def test_une_redaction_non_tentee_ne_dit_rien(monkeypatch):
+    """Rien n'a ete tente : il n'y a rien a expliquer.
+
+    Distinguer les deux evite d'afficher « indisponible » a quelqu'un qui
+    a simplement laisse la redaction desactivee.
+    """
+    monkeypatch.setenv("NARRATOR_ENABLED", "false")
     assert await narrator.narrate(_analyse()) is None
 
 
@@ -241,12 +262,6 @@ async def test_non_configure_ne_tente_rien(monkeypatch):
 # garde-fous. C'est le genre de garantie qui se perd en silence quand on
 # ajoute un chemin d'appel.
 import asyncio
-
-import pytest
-
-from core import narrator
-from core.tlp import TLPGate, TLPLevel
-
 
 RAPPORT = {
     "fingerprint": {"file": "essai.exe", "sha256": "a" * 64, "size_bytes": 4096},
@@ -415,7 +430,6 @@ def test_forme_de_narration_identique_partout():
     Deux formes differentes pour la meme chose obligeaient le front a
     traiter chaque cas separement — et le condamnaient a en oublier un.
     """
-    import re
     from pathlib import Path
 
     source = Path("server.py").read_text(encoding="utf-8")

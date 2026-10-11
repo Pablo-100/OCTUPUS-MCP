@@ -5,8 +5,7 @@ projet. Ils s'executent hors ligne.
 """
 from __future__ import annotations
 
-import hashlib
-from pathlib import Path
+import re
 
 import pytest
 
@@ -14,7 +13,7 @@ from config import IOCType, SourceLevel
 from core import sanitizer
 from core.models import IOC, SourceResult, Status
 from core.tlp import TLPLevel
-from tools import correlator, file_analyzer, ioc_detector
+from tools import correlator, ioc_detector
 
 # Charges d'injection reelles, du type de celles qu'un attaquant peut
 # publier dans un commentaire VirusTotal ou une description de pulse OTX.
@@ -231,6 +230,46 @@ def test_invalidation_toutes_sources_efface_vraiment(tmp_path):
     cache.close()
 
 
+def test_deux_sources_homonymes_ne_partagent_pas_leur_cache(tmp_path):
+    """Defaut constate : le verdict d'une source servi au nom d'une autre.
+
+    malwarebazaar et urlhaus existent DEUX fois — en feed local et en
+    interface programmable. La clef de cache ne retenait que le nom :
+    le second connecteur appele recevait donc l'entree du premier, avec
+    sa preuve (« MalwareBazaar (local) : ... » rendu par le connecteur
+    d'API), tout en pesant une seconde fois dans le score. Le moteur
+    comptait deux sources concordantes la ou il n'y avait qu'une seule
+    observation, ce qui gonflait aussi l'ampleur du faisceau.
+    """
+    from cache.database import ThreatCache
+
+    cache = ThreatCache(path=tmp_path / "test.db")
+    cache.set("e" * 64, "malwarebazaar", {"verdict": "feed local"},
+              level="LOCAL_FEED")
+
+    depuis_le_feed = cache.get("e" * 64, "malwarebazaar", level="LOCAL_FEED")
+    depuis_l_api = cache.get("e" * 64, "malwarebazaar", level="FREE_API")
+
+    assert depuis_le_feed is not None, "le feed doit retrouver son entree"
+    assert depuis_l_api is None,         "l'interface programmable ne doit pas recevoir le verdict du feed"
+
+    # L'invalidation par nom reste volontairement globale : purger une
+    # source la purge a tous ses niveaux.
+    cache.set("e" * 64, "malwarebazaar", {"verdict": "api"}, level="FREE_API")
+    assert cache.invalidate("e" * 64, "malwarebazaar") == 2
+    cache.close()
+
+
+def test_clef_sans_niveau_reste_compatible(tmp_path):
+    """Les appels directs — tests, invalidation manuelle — sont preserves."""
+    from cache.database import ThreatCache
+
+    cache = ThreatCache(path=tmp_path / "test.db")
+    cache.set("1.2.3.4", "virustotal", {"score": 0.9})
+    assert cache.get("1.2.3.4", "virustotal") is not None
+    cache.close()
+
+
 def test_invalidation_une_seule_source(tmp_path):
     from cache.database import ThreatCache
 
@@ -305,14 +344,16 @@ def test_asset_absent_ne_fait_pas_echouer_la_page(tmp_path, monkeypatch):
     assert dash._empreinte("jamais_cree.js") == "0"
 
 
-def test_urls_externes_non_reecrites():
-    """Les polices Google ne sont pas les notres : on n'y touche pas."""
+def test_la_page_ne_charge_rien_depuis_l_exterieur():
+    """« Rien ne sort du poste » doit etre vrai de la page elle-meme.
+
+    La page chargeait ses polices depuis Google : chaque ouverture du
+    tableau de bord prevenait un tiers, avec l'adresse IP de l'analyste. Les
+    polices de repli du systeme font le meme travail, sans appel reseau.
+    """
     from dashboard.app import _page_index
 
     page = _page_index()
-    assert "fonts.googleapis.com" in page
-    assert "fonts.googleapis.com/css2?family=Inter" in page.replace("&amp;", "&")
-    # Aucune version injectee dans une URL tierce
-    for ligne in page.splitlines():
-        if "googleapis" in ligne or "gstatic" in ligne:
-            assert "?v=" not in ligne
+    externes = re.findall(r'(?:src|href)="(https?://[^"]+)"', page)
+    assert not externes, f"ressources distantes dans la page : {externes}"
+    assert "googleapis" not in page and "gstatic" not in page

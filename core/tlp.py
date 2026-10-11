@@ -26,6 +26,12 @@ from config import SourceLevel
 log = logging.getLogger("threat_intel.tlp")
 
 
+class TLPParseError(ValueError):
+    """Niveau TLP illisible. Distinct d'une ValueError quelconque pour que la
+    couche d'exposition puisse repondre « niveau invalide » et non un nom de
+    classe d'exception."""
+
+
 class TLPLevel(str, Enum):
     CLEAR = "TLP:CLEAR"
     GREEN = "TLP:GREEN"
@@ -37,7 +43,11 @@ class TLPLevel(str, Enum):
         """Accepte 'amber', 'TLP:AMBER', 'tlp-amber'. Defaut : CLEAR."""
         if isinstance(raw, cls):
             return raw
-        if raw is None:
+        # « Non fourni » : None, ou une chaine vide. Une couche d'exposition
+        # transmet parfois "" pour un champ laisse en blanc ; le traiter comme
+        # un niveau inconnu supprimait en silence la narration d'une analyse
+        # pourtant menee au niveau par defaut.
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
             return cls.CLEAR
         token = str(raw).strip().upper().replace("TLP:", "").replace("TLP-", "")
         token = token.replace("TLP_", "").replace(" ", "")
@@ -46,9 +56,28 @@ class TLPLevel(str, Enum):
                 return level
         if token == "WHITE":          # ancienne denomination de CLEAR
             return cls.CLEAR
-        raise ValueError(
+        raise TLPParseError(
             f"Niveau TLP inconnu : {raw!r}. Attendu CLEAR, GREEN, AMBER ou RED."
         )
+
+    @classmethod
+    def parse_prudent(cls, raw: object) -> "TLPLevel":
+        """Comme parse(), mais un niveau illisible vaut RED, jamais CLEAR.
+
+        Dans le doute, on retient le plus restrictif : se tromper dans ce
+        sens coute une analyse locale de plus, se tromper dans l'autre sens
+        divulgue un indicateur.
+        """
+        try:
+            return cls.parse(raw)
+        except TLPParseError:
+            return cls.RED
+
+    @classmethod
+    def strictest(cls, *levels: "TLPLevel") -> "TLPLevel":
+        """Le plus restrictif de plusieurs niveaux : une classification ne se
+        dilue pas."""
+        return max(levels, key=lambda t: t.rank)
 
     @property
     def rank(self) -> int:
@@ -58,6 +87,15 @@ class TLPLevel(str, Enum):
     def allows_external(self) -> bool:
         """Vrai si une requete vers une source externe est permise."""
         return self.rank <= TLPLevel.GREEN.rank
+
+    @property
+    def restricted(self) -> bool:
+        """Vrai si toute sortie vers un tiers est interdite (AMBER et RED).
+
+        Une seule definition de « restreint » : elle etait ecrite en toutes
+        lettres (rank >= AMBER.rank) a neuf endroits.
+        """
+        return not self.allows_external
 
     @property
     def requires_logging(self) -> bool:

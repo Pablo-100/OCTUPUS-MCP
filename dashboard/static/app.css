@@ -934,10 +934,10 @@ a.tech-id:hover{background:rgba(168,85,247,.24)}
 .table-session.triable th[data-tri]{cursor:pointer; user-select:none; position:relative}
 .table-session.triable th[data-tri]:hover{color:var(--encre)}
 .table-session.triable th[data-tri]::after{
-  content:"95"; margin-left:6px; opacity:.28; font-size:10px;
+  content:"\2195"; margin-left:6px; opacity:.28; font-size:10px;
 }
-.table-session.triable th.trie-asc::after{content:"91"; opacity:1; color:var(--cyan)}
-.table-session.triable th.trie-desc::after{content:"93"; opacity:1; color:var(--cyan)}
+.table-session.triable th.trie-asc::after{content:"\2191"; opacity:1; color:var(--cyan)}
+.table-session.triable th.trie-desc::after{content:"\2193"; opacity:1; color:var(--cyan)}
 
 /* ================= CARTE CONTEXTE ================================== */
 /* Information secondaire, assumee comme telle : fond plus sombre, texte

@@ -21,6 +21,11 @@ from tools.apis.base import Connector, parse_date
 # Une technique s'ecrit T1071 ou T1071.001 ; TA0011 est une tactique.
 _RE_TECHNIQUE = re.compile(r"^T\d{4}(?:\.\d{3})?$")
 
+# Fragments de nom des sources de validation d'OTX qui attestent une
+# indicateur legitime.
+_SOURCES_LEGITIMES = ("whitelist", "false_positive", "alexa", "majestic",
+                      "umbrella", "tranco", "akamai")
+
 # Seuil au-dela duquel l'union des publications cesse d'etre informative.
 MAX_TECHNIQUES = 20
 
@@ -62,11 +67,37 @@ class OTXConnector(Connector):
         if res.status == 404:
             return self.clean(evidence=["OTX : indicateur inconnu."])
         if res.status in (401, 403):
-            return self.down("OTX : cle API refusee.")
+            return self.down("OTX : cle API refusee.", kind="auth_required")
         if not res.ok:
             return self.down(res.error or "OTX injoignable.")
 
         payload = res.json or {}
+
+        # OTX sait lui-meme quand un indicateur est legitime : le champ
+        # `validation` porte les listes blanches (resolveurs, grands sites,
+        # classements de popularite) qui l'ont reconnu. Un resolveur public
+        # figure dans des centaines de publications — des analyses qui le
+        # mentionnent, pas des accusations — et ce compte seul le faisait
+        # passer pour malveillant (0,85). La liste blanche de la solution
+        # n'etait qu'un emplatre sur ce symptome.
+        validations = [
+            v for v in (payload.get("validation") or [])
+            if isinstance(v, dict) and any(
+                m in str(v.get("source", "")).lower()
+                for m in _SOURCES_LEGITIMES)
+        ]
+        if validations:
+            # Libelles tires de NOTRE liste, pas du texte d'OTX : le mot
+            # « whitelist » est lui-meme un motif d'injection pour le
+            # neutralisateur, qui l'aurait remplace par [NEUTRALISE].
+            noms = sorted({m for v in validations for m in _SOURCES_LEGITIMES
+                           if m in str(v.get("source", "")).lower()})
+            return self.clean(
+                data={"validation": noms},
+                evidence=["OTX : indicateur valide comme legitime par "
+                          + ", ".join(noms) + "."],
+            )
+
         info = payload.get("pulse_info") or {}
         pulses = info.get("pulses") or []
         count = int(info.get("count") or len(pulses))

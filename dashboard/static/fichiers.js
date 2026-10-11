@@ -95,6 +95,7 @@
       }
 
       [["destination_ips", "f.contacted"],
+       ["source_ips", "f.sourcesPub"],
        ["dns_queries", "f.dnsQueries"],
        ["http_hosts", "f.httpHosts"],
        ["tls_sni", "f.tlsNames"],

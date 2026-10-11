@@ -72,7 +72,7 @@ async def check_connectivity(force: bool = False) -> bool:
     return online
 
 
-def is_degraded(results: list[SourceResult], *, online: bool = True) -> bool:
+def is_degraded(results: list[SourceResult], *, online: bool | None = True) -> bool:
     """Vrai si l'analyse ne repose pas sur des donnees fiables et actuelles.
 
     Servir une entree de cache encore valide n'est PAS un mode degrade :
@@ -84,12 +84,12 @@ def is_degraded(results: list[SourceResult], *, online: bool = True) -> bool:
       * la sortie reseau est indisponible — les feeds locaux et le cache
         peuvent alors etre perimes sans qu'on puisse le verifier.
     """
-    if not online:
+    if online is False:          # None = non sonde (TLP restreint) : sans objet
         return True
     return not any(r.responded for r in results)
 
 
-def build_notice(results: list[SourceResult], *, online: bool) -> str:
+def build_notice(results: list[SourceResult], *, online: bool | None) -> str:
     """Bandeau non dissimulable accompagnant tout resultat degrade."""
     from tools.feeds import feed_status
 
@@ -99,7 +99,7 @@ def build_notice(results: list[SourceResult], *, online: bool) -> str:
     })
 
     lines = [_BANNER]
-    if not online:
+    if online is False:
         lines.append("  Aucune connectivite reseau detectee.")
     if offline_sources:
         lines.append("  Sources non consultees : " + ", ".join(offline_sources) + ".")
@@ -121,7 +121,7 @@ def build_notice(results: list[SourceResult], *, online: bool) -> str:
     return "\n".join(lines)
 
 
-def apply(analysis: Analysis, *, online: bool) -> Analysis:
+def apply(analysis: Analysis, *, online: bool | None) -> Analysis:
     """Marque une analyse comme degradee et y attache son bandeau."""
     if not is_degraded(analysis.results, online=online):
         return analysis

@@ -31,7 +31,6 @@ import re
 
 from config import IOCType
 from core.models import IOC, SourceResult
-from core.sanitizer import sanitize_text
 from core.tlp import TLPGate
 from tools.scrapers.base import ScraperConnector
 
@@ -59,6 +58,18 @@ _RE_FAMILLE = re.compile(
 
 
 class AnyRunConnector(ScraperConnector):
+    # Desactive : structurellement incapable de repondre.
+    #
+    # Une page de rapport Any.run s'adresse par TACHE
+    # (/report/<empreinte>/<identifiant-de-tache>), jamais par empreinte
+    # seule ; l'adresse /report/<empreinte> repond HTTP 404 pour n'importe
+    # quelle empreinte, y compris une connue. Le trouver demanderait la
+    # recherche authentifiee de la plateforme. Meme principe que Talos, IPVoid
+    # et MXToolbox : une source qui echoue a coup sur n'est pas une
+    # information, c'est du bruit — et une requete espacee de 3 s a chaque
+    # analyse de hash. La classe reste testable ; elle se reactive d'une ligne.
+    enabled = False
+
     name = "anyrun"
     domain = "any.run"
     supports = {IOCType.HASH_MD5, IOCType.HASH_SHA1, IOCType.HASH_SHA256}

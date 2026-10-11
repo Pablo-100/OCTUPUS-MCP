@@ -60,9 +60,9 @@ class GreyNoiseConnector(Connector):
                 evidence=["GreyNoise : adresse jamais observee en balayage de masse."],
             )
         if res.status in (401, 403):
-            return self.down("GreyNoise : cle API refusee.")
+            return self.down("GreyNoise : cle API refusee.", kind="auth_required")
         if res.status == 429:
-            return self.down("GreyNoise : quota epuise.")
+            return self.down("GreyNoise : quota epuise.", kind="quota_exceeded")
         if not res.ok:
             return self.down(res.error or "GreyNoise injoignable.")
 

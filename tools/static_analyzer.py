@@ -26,8 +26,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import config
+from core import validators
 from tools import ioc_detector
-from tools.file_analyzer import FileAnalysisError, _safe_path, fingerprint
+from tools.file_analyzer import _safe_path, fingerprint
 
 log = logging.getLogger("threat_intel.static")
 
@@ -68,6 +69,48 @@ _SUSPECT_IMPORTS = {
     "findfirstfile": ("Parcours du systeme de fichiers", ["T1083"]),
 }
 
+# APIs d'usage COURANT : presentes dans presque tout programme Windows, donc
+# peu probantes seules. Les compter comme des indices faisait signaler
+# GetProcAddress, IsDebuggerPresent ou NtQueryInformationProcess sur cmd.exe et
+# notepad.exe, et en tirer des « hypotheses » MITRE (T1622, T1027...) sur des
+# binaires de Microsoft. Elles restent LISTEES (un analyste veut les voir),
+# mais ne fondent une hypothese MITRE que si le binaire presente par ailleurs
+# au moins une API franchement offensive. (Un seuil de « comportements
+# distincts » a ete essaye : cmd.exe en cumule six sans rien d'hostile.)
+_COMMUNES = {
+    "getprocaddress", "loadlibrary", "isdebuggerpresent",
+    "ntqueryinformationprocess", "virtualprotect", "connect", "wsastartup",
+    "deletefile", "findfirstfile", "createprocess", "shellexecute",
+    "regsetvalueex", "regcreatekeyex", "getkeystate",
+    "createtoolhelp32snapshot", "process32first", "cryptencrypt",
+    "cryptgenkey", "winhttpsendrequest", "internetopenurl", "openscmanager",
+    "adjusttokenprivileges",
+}
+
+# Suffixes d'API Windows : A (ANSI), W (Unicode), Ex et leurs combinaisons.
+# La table est ecrite sans suffixe ; les tables d'imports reelles les portent
+# presque toujours (CreateProcessW, RegSetValueExA, LoadLibraryExW...). Avec
+# une egalite stricte sur le nom, la moitie de la table ne correspondait
+# jamais a rien.
+_SUFFIXES_API = ("exa", "exw", "ex", "a", "w")
+
+
+def _chercher_import(nom: str):
+    """Retrouve l'entree de _SUSPECT_IMPORTS pour un nom d'API, suffixe compris.
+
+    -> (cle, (description, techniques)) ou None.
+    """
+    bas = nom.lower()
+    candidats = [bas]
+    for suffixe in _SUFFIXES_API:
+        if bas.endswith(suffixe) and len(bas) > len(suffixe) + 3:
+            candidats.append(bas[: -len(suffixe)])
+    for c in candidats:
+        if c in _SUSPECT_IMPORTS:
+            return c, _SUSPECT_IMPORTS[c]
+    return None
+
+
 _REGISTRY_RE = re.compile(
     r"(?:HKEY_[A-Z_]+|HKLM|HKCU)\\[\\A-Za-z0-9_\-. ]{4,120}", re.IGNORECASE
 )
@@ -77,6 +120,10 @@ _PERSISTENCE_KEYS = (
     r"currentcontrolset\\services",
 )
 _STRING_RE = re.compile(rb"[\x20-\x7e]{6,200}")
+# Chaines UTF-16LE : c'est l'encodage de la plupart des textes d'un programme
+# Windows (URL, cles de registre, noms de domaine). Les ignorer revenait a ne
+# voir que la partie ANSI d'un binaire, la moins interessante.
+_STRING_RE_W = re.compile(rb"(?:[\x20-\x7e]\x00){6,200}")
 # Fenetre de dissection, lue en tete de fichier. C'est la SEULE borne
 # memoire du module ; elle ne provoque jamais de refus.
 _MAX_SCAN_BYTES = config.DEEP_SCAN_WINDOW_BYTES
@@ -131,6 +178,18 @@ class StaticReport:
         }
 
 
+def techniques_retenues(imports: dict, techniques_par_import: dict) -> list[str]:
+    """Techniques MITRE qu'un jeu d'imports autorise a avancer (hypotheses).
+
+    Aucune tant qu'il n'y a que des API courantes ; toutes (courantes
+    comprises) des qu'une API franchement offensive est presente — c'est
+    alors le contexte qui rend les courantes parlantes.
+    """
+    if not any(not i["common"] for i in imports.values()):
+        return []
+    return [t for f in imports for t in techniques_par_import[f]]
+
+
 def _entropy(data: bytes) -> float:
     if not data:
         return 0.0
@@ -176,6 +235,8 @@ def analyze(path_str: str) -> StaticReport:
 
     # --- Chaines et IOC codes en dur ---------------------------------
     strings = [m.group(0).decode("ascii", "ignore") for m in _STRING_RE.finditer(blob)]
+    strings += [m.group(0).decode("utf-16le", "ignore")
+                for m in _STRING_RE_W.finditer(blob)]
     joined = "\n".join(strings)
     report.extracted_iocs = ioc_detector.extract_from_text(joined, limit=100)
 
@@ -189,7 +250,13 @@ def analyze(path_str: str) -> StaticReport:
                 report.mitre.append("T1547.001")
                 break
 
-    if report.extracted_iocs.get("ips") or report.extracted_iocs.get("domains"):
+    # Une adresse ou une URL codee en dur evoque une communication ; un simple
+    # nom de domaine ne l'evoque pas — tout binaire en contient
+    # (go.microsoft.com, schemas.xmlsoap.org...). T1071 ne repose donc plus
+    # sur les domaines seuls.
+    if (report.extracted_iocs.get("ips")
+            or any(not validators.is_allowlisted_domain(validators.hote_de(u))
+                   for u in report.extracted_iocs.get("urls", []))):
         report.mitre.append("T1071")
 
     # --- Analyse PE ---------------------------------------------------
@@ -226,18 +293,33 @@ def _analyze_pe(path: Path, report: StaticReport) -> None:
     try:
         # -- Imports sensibles
         seen: dict[str, dict] = {}
+        techniques_par_import: dict[str, list[str]] = {}
         for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []) or []:
             dll = (entry.dll or b"").decode("ascii", "ignore")
             for imp in entry.imports or []:
                 if not imp.name:
                     continue
                 fname = imp.name.decode("ascii", "ignore")
-                hit = _SUSPECT_IMPORTS.get(fname.lower())
-                if hit and fname not in seen:
-                    note, techniques = hit
-                    seen[fname] = {"function": fname, "dll": dll, "why": note}
-                    report.mitre.extend(techniques)
+                trouve = _chercher_import(fname)
+                if trouve and fname not in seen:
+                    cle, (note, techniques) = trouve
+                    banale = cle in _COMMUNES
+                    seen[fname] = {
+                        "function": fname, "dll": dll,
+                        "why": note + (" (API courante, peu probante seule)"
+                                       if banale else ""),
+                        "common": banale,
+                    }
+                    techniques_par_import[fname] = list(techniques)
         report.suspect_imports = sorted(seen.values(), key=lambda x: x["function"])
+
+        # Hypotheses MITRE : voir _COMMUNES.
+        retenues = techniques_retenues(seen, techniques_par_import)
+        report.mitre.extend(retenues)
+        if seen and not retenues:
+            report.warnings.append(
+                f"{len(seen)} API(s) courante(s) relevee(s), sans API "
+                "franchement offensive : aucune hypothese MITRE n'en est tiree.")
 
         # -- Sections et entropie
         for section in pe.sections:

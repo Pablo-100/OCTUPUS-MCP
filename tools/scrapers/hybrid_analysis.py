@@ -1,6 +1,7 @@
 """Hybrid Analysis — rapports publics de bac a sable. Niveau 2.
 
-Seuls les RESULTATS PUBLICS sont consultes, par empreinte. Aucun fichier
+Seuls les RESULTATS PUBLICS sont consultes, par empreinte, via l'API
+officielle (cle gratuite). Aucun fichier
 n'est jamais envoye a la plateforme : le point d'entree de soumission
 existe dans leur API, il n'est pas utilise, et aucun code du projet ne
 l'appelle (REQ-S-01).
@@ -12,10 +13,6 @@ threat) et, surtout, des techniques MITRE observees lors de la detonation
 from __future__ import annotations
 
 import config
-
-import os
-import re
-
 from config import IOCType
 from core.http_client import client
 from core.models import IOC, SourceResult
@@ -25,7 +22,6 @@ from tools.apis.base import parse_date
 from tools.scrapers.base import ScraperConnector
 
 _API = "https://www.hybrid-analysis.com/api/v2/search/hash"
-_PAGE = "https://www.hybrid-analysis.com/sample"
 
 _VERDICT_SCORE = {
     "malicious": 0.95,
@@ -33,7 +29,6 @@ _VERDICT_SCORE = {
     "no specific threat": 0.05,
     "whitelisted": 0.0,
 }
-_RE_TECHNIQUE = re.compile(r"\bT1\d{3}(?:\.\d{3})?\b")
 
 
 class HybridAnalysisConnector(ScraperConnector):
@@ -44,53 +39,33 @@ class HybridAnalysisConnector(ScraperConnector):
     cost = 0
     rate_limit = config.RateLimit(min_interval_s=3.0)
 
+    @property
+    def enabled(self) -> bool:
+        """Actif seulement avec une cle.
+
+        La page publique de l'echantillon est desormais rendue cote client :
+        le connecteur la recevait « servie mais illisible » a chaque appel.
+        Sans cle gratuite (HYBRID_ANALYSIS_API_KEY), il ne serait qu'une
+        requete espacee de 3 s qui echoue — il n'est donc pas enregistre.
+        """
+        return bool(config.API_KEYS.hybrid_analysis)
+
     async def _fetch(self, ioc: IOC, gate: TLPGate | None) -> SourceResult:
-        # L'API officielle accepte une cle gratuite. Si elle est presente,
-        # on l'utilise : c'est plus stable et plus respectueux qu'une
-        # lecture de page.
-        api_key = os.getenv("HYBRID_ANALYSIS_API_KEY")
-        if api_key:
-            res = await client.post(
-                _API, source=self.name, level=self.level, gate=gate,
-                data={"hash": ioc.value},
-                headers={"api-key": api_key, "accept": "application/json",
-                         "User-Agent": "Falcon Sandbox"},
-            )
-            if res.ok and isinstance(res.json, list):
-                return self._from_api(res.json)
-
-        html, err = await self._get_html(
-            f"{_PAGE}/{ioc.value}", f"/sample/{ioc.value}", gate
+        # API officielle uniquement. La page publique de l'echantillon est
+        # rendue cote client, donc illisible : la lire en repli ne produisait
+        # qu'un « verdict introuvable ». Les techniques MITRE n'arrivent de
+        # toute facon que par le champ structure `mitre_attcks` de l'API
+        # (une page HTML ramenait toute la matrice ATT&CK de la navigation).
+        res = await client.post(
+            _API, source=self.name, level=self.level, gate=gate,
+            data={"hash": ioc.value},
+            headers={"api-key": config.API_KEYS.hybrid_analysis or "",
+                     "accept": "application/json",
+                     "User-Agent": "Falcon Sandbox"},
         )
-        if err:
-            return self.partial(err)
-
-        low = html.lower()
-        verdict = next((v for v in _VERDICT_SCORE if v in low), None)
-        if verdict is None:
-            if "no results" in low or "not found" in low:
-                return self.clean(
-                    evidence=["Hybrid Analysis : aucun rapport public pour cette empreinte."]
-                )
-            return self.partial("verdict introuvable dans la page")
-
-        # Aucune extraction de technique MITRE depuis la page HTML.
-        #
-        # Une recherche d'identifiants T1xxx sur la page entiere ramene la
-        # matrice ATT&CK complete affichee dans la navigation du site, et
-        # non les techniques observees pour CET echantillon. Le
-        # rattachement serait donc faux tout en paraissant precis — le pire
-        # des cas pour un analyste. Les techniques ne sont exploitees que
-        # par la voie API, ou elles arrivent en champ structure
-        # (`mitre_attcks`). Voir la regle absolue de tools/mitre.py.
-        score = _VERDICT_SCORE[verdict]
-        data = {"verdict": verdict, "mitre_available": False}
-        note = (f"Hybrid Analysis : verdict public « {verdict} » "
-                "(lecture de page — techniques MITRE non exploitables).")
-
-        if score >= 0.5:
-            return self.ok(score=score, data=data, evidence=[note])
-        return self.clean(data=data, evidence=[note])
+        if not res.ok or not isinstance(res.json, list):
+            return self.down(res.error or "Hybrid Analysis : reponse inattendue.")
+        return self._from_api(res.json)
 
     def _from_api(self, entries: list) -> SourceResult:
         if not entries:

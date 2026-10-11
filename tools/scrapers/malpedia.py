@@ -29,6 +29,39 @@ _API = "https://malpedia.caad.fkie.fraunhofer.de/api"
 _FAMILY_TTL = 30 * 86400
 
 
+# Ordre de preference quand un meme nom existe sur plusieurs plateformes.
+_PLATEFORMES = ("win", "elf", "osx", "apk", "ios", "jar", "php", "js", "ps1")
+
+
+def choisir_identifiant(slug: str, candidats: list) -> str | None:
+    """Choisit l'identifiant Malpedia qui correspond EXACTEMENT au nom.
+
+    La recherche de Malpedia est large : « emotet » rend aussi
+    js.unidentified_003. On ne retient qu'une famille dont le nom ou un alias
+    est le nom cherche, et jamais une famille « unidentified » — un rattachement
+    approximatif est pire que pas de rattachement.
+    """
+    retenus: list[str] = []
+    for c in candidats:
+        if not isinstance(c, dict):
+            continue
+        ident = str(c.get("name") or "")
+        if "." not in ident or "unidentified" in ident:
+            continue
+        nom = ident.split(".", 1)[1]
+        alias = {_slug(str(a)) for a in (c.get("alt_names") or [])}
+        if _slug(nom) == slug or slug in alias:
+            retenus.append(ident)
+    if not retenus:
+        return None
+
+    def rang(ident: str):
+        plateforme = ident.split(".", 1)[0]
+        return (_PLATEFORMES.index(plateforme)
+                if plateforme in _PLATEFORMES else len(_PLATEFORMES), ident)
+    return sorted(retenus, key=rang)[0]
+
+
 def _slug(family: str) -> str:
     """Convertit un nom de famille en identifiant Malpedia."""
     clean = re.sub(r"[^a-z0-9]+", "_", family.lower()).strip("_")
@@ -105,8 +138,22 @@ async def lookup_family(family: str, gate: TLPGate | None = None):
     if cached is not None:
         return cached[0]
 
+    # Malpedia identifie une famille par « plateforme.nom » (win.emotet,
+    # elf.mirai), jamais par le nom seul : /get/family/emotet repond 404, et le
+    # connecteur concluait donc « famille non repertoriee » pour TOUTES les
+    # familles. On resout d'abord le nom en identifiant.
+    trouve = await client.get(
+        f"{_API}/find/family/{slug}", source="malpedia",
+        level=SourceLevel.SCRAPING, gate=gate, max_wait=10.0,
+    )
+    if not trouve.ok or not isinstance(trouve.json, list):
+        return INJOIGNABLE
+    identifiant = choisir_identifiant(slug, trouve.json)
+    if identifiant is None:
+        return None
+
     res = await client.get(
-        f"{_API}/get/family/{slug}", source="malpedia",
+        f"{_API}/get/family/{identifiant}", source="malpedia",
         level=SourceLevel.SCRAPING, gate=gate, max_wait=10.0,
     )
     if not res.ok:
@@ -126,7 +173,7 @@ async def lookup_family(family: str, gate: TLPGate | None = None):
             str(payload.get("description") or ""), max_len=400).text,
         "attribution": [sanitize_text(str(a), max_len=50).text
                         for a in (payload.get("attribution") or [])][:5],
-        "malpedia_url": f"https://malpedia.caad.fkie.fraunhofer.de/details/{slug}",
+        "malpedia_url": f"https://malpedia.caad.fkie.fraunhofer.de/details/{identifiant}",
     }
     cache.set(slug, "malpedia_family", record, ttl=_FAMILY_TTL)
     return record

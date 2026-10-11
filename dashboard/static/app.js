@@ -1323,19 +1323,25 @@
     window.addEventListener("popstate", () => montre(location.hash.slice(1), true));
     if (location.hash.length > 1) montre(location.hash.slice(1), true);
 
-    // ?ioc=<valeur>[&tlp=AMBER] lance l'analyse a l'ouverture. Un analyste
-    // colle ce lien dans un ticket : le destinataire arrive sur le
-    // resultat, pas sur un champ vide a re-remplir.
+    // ?ioc=<valeur>[&tlp=AMBER] charge l'indicateur dans le champ. Un analyste
+    // colle ce lien dans un ticket : le destinataire arrive sur un champ deja
+    // rempli, au bon niveau TLP.
+    //
+    // Le lien ne LANCE PLUS l'analyse. N'importe quelle page web peut
+    // envoyer le navigateur vers cette adresse : lancer d'office revenait a
+    // laisser un tiers faire interroger des sources publiques, avec les cles
+    // de l'analyste, pour des indicateurs de son choix. Un clic de plus,
+    // donne en connaissance de cause, referme ce passage.
     const params = new URLSearchParams(location.search);
 
-    // ?list=a,b,c lance un lot a l'ouverture — symetrique de ?ioc=. Un
-    // analyste partage le lot qu'il vient de traiter, pas sa recette.
+    // ?list=a,b,c charge un lot — symetrique de ?ioc=. Un analyste partage
+    // le lot qu'il vient de traiter, pas sa recette.
     const liste = (params.get("list") || "").trim();
     if (liste) {
       montre("masse", true);
       $("#liste-iocs").value = liste.replace(/[,;|]+/g, String.fromCharCode(10));
       $("#liste-iocs").dispatchEvent(new Event("input"));
-      $("#form-liste").requestSubmit();
+      P().toast(T("link.review"), "info");
     }
 
     const demande = (params.get("ioc") || "").trim();
@@ -1346,7 +1352,7 @@
       montre("analyse", true);
       $("#saisie-ioc").value = demande;
       $("#saisie-ioc").dispatchEvent(new Event("input"));
-      $("#form-analyse").requestSubmit();
+      P().toast(T("link.review"), "info");
     }
 
     majStats();
