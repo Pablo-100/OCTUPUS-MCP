@@ -1148,9 +1148,9 @@ de l'ensemble des clés à la soutenance.
   indicateurs, calculable seulement avec la clé de chiffrement. Après la mise à
   jour qui l'a introduit, les anciennes entrées du cache (clés en SHA-256 nu)
   restent inaccessibles et expirent d'elles-mêmes.
-- **L'intégration continue (`.github/workflows/ci.yml`) n'a pas été exécutée
-  depuis ce dépôt** : la suite l'a été sous Windows, Python 3.11 ; Linux et
-  Python 3.12 sont déclarés dans la matrice mais non vérifiés ici.
+- **L'intégration continue (`.github/workflows/ci.yml`) ne couvre que la suite
+  hors ligne** (Linux et Windows, Python 3.11 et 3.12) : les 8 tests qui
+  interrogent réellement les sources n'y sont pas exécutés.
 - Un fichier inconnu des bases publiques restera **sans verdict** : il ne peut
   pas être soumis. L'absence de verdict vaut mieux qu'une fuite de document.
 - Les scrapers dépendent de pages tierces et peuvent cesser de fonctionner sans
