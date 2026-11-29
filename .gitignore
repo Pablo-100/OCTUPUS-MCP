@@ -3,6 +3,9 @@
 *.key
 *.pem
 secrets/
+# notes locales contenant des mots de passe
+tt.tt
+*.secret
 
 # ---- Donnees telechargees (feeds, bundles, bases) ----
 data/
@@ -17,6 +20,7 @@ cache/*.db-wal
 cache/*.db-shm
 cache/*.db-journal
 cache/*.sqlite
+cache/demo-backup-*/
 logs/
 *.log
 

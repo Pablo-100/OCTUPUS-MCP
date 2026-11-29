@@ -1,0 +1,5 @@
+# Scripts executes sous Linux : toujours en LF, meme clones sous Windows
+*.sh text eol=lf
+integrations/wazuh/custom-octupus text eol=lf
+integrations/wazuh/custom-octupus.py text eol=lf
+*.png binary
