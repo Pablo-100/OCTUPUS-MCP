@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 import struct
+import sys
 from pathlib import Path
 
 import pytest
@@ -226,7 +227,11 @@ def test_un_fichier_quelconque_n_est_plus_etiquete_image_disque(tmp_path):
     assert "VHD" not in etiquette
 
 
-def test_cafebabe_n_est_plus_affirme_macho():
+def test_cafebabe_n_est_plus_affirme_macho(monkeypatch):
+    # Porte sur la table de signatures integree : si python-magic est installe
+    # (cas d'une installation neuve), libmagic repondrait a sa place sur cet
+    # en-tete tronque. Un module a None fait echouer son import.
+    monkeypatch.setitem(sys.modules, "magic", None)
     etiquette, _ = file_analyzer._detect_type(b"\xca\xfe\xba\xbe\x00\x00", Path("x"))
     assert "Java" in etiquette
 

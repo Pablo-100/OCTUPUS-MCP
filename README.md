@@ -311,6 +311,9 @@ python -m pytest -q                    # 1137 tests
 python -m pytest -q -m "not network"   # 1129, sans réseau
 ```
 
+Sur un clone neuf, quelques tests sont ignorés (*skipped*) tant que les feeds
+n'ont pas été téléchargés avec `scripts/bootstrap.py`.
+
 <p align="center">
   <img src="docs/images/tests.png" alt="Résultat pytest : 1137 tests réussis" width="650">
 </p>
