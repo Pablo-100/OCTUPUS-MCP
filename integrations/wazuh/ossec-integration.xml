@@ -1,0 +1,26 @@
+<!-- A coller dans /var/ossec/etc/ossec.conf du MANAGER Wazuh.
+     Puis : chmod 750 custom-octupus custom-octupus.py ; chown root:wazuh ... ;
+     copier les deux fichiers dans /var/ossec/integrations/ ; systemctl restart wazuh-manager.
+
+     hook_url : l'API OCTUPUS ; api_key : un jeton OCTUPUS dedie a Wazuh
+     (SOC_API_TOKENS="wazuh:<jeton>" cote OCTUPUS) ;
+     level : seules les alertes de ce niveau et au-dessus sont enrichies.
+     Les alertes produites par OCTUPUS (groupe « octupus ») sont ecartees des
+     deux cotes : l'integration ne se rappelle pas elle-meme. -->
+<ossec_config>
+  <integration>
+    <name>custom-octupus</name>
+    <hook_url>https://octupus.soc.example:8420/api/v1/alerts</hook_url>
+    <api_key>REMPLACER_PAR_LE_JETON_OCTUPUS</api_key>
+    <level>7</level>
+    <alert_format>json</alert_format>
+  </integration>
+
+  <!-- Facultatif : lire aussi le retour d'information ecrit par OCTUPUS
+       (SOC_SINK_NDJSON=/var/ossec/logs/octupus-events.json), utile pour
+       recevoir les verdicts rendus dans l'interface. -->
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/ossec/logs/octupus-events.json</location>
+  </localfile>
+</ossec_config>

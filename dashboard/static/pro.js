@@ -248,8 +248,8 @@
         if (c) { c.focus(); c.select(); }
         return;
       }
-      // 1-6 : changer de vue
-      const vues = ["analyse", "fichiers", "masse", "session", "diagnostic", "sources"];
+      // 1-7 : changer de vue
+      const vues = ["triage", "analyse", "fichiers", "masse", "session", "diagnostic", "sources"];
       const n = parseInt(ev.key, 10);
       if (n >= 1 && n <= vues.length) {
         ev.preventDefault();

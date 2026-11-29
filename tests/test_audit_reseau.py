@@ -280,7 +280,7 @@ def test_chaque_appel_du_client_http_transmet_le_cloisonnement_tlp():
     rien ne les atteignait sous AMBER, mais une barriere facultative n'en est
     pas une. Ce test echoue des qu'un nouvel appel oublie `gate=`."""
     oublis = []
-    for dossier in ("core", "tools"):
+    for dossier in ("core", "tools", "soc"):
         for chemin in (RACINE / dossier).rglob("*.py"):
             if chemin.name == "http_client.py" and dossier == "core":
                 continue

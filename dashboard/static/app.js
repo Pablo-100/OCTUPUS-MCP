@@ -1255,10 +1255,10 @@
   // ------------------------------------------------------------------
   // Navigation et état
   // ------------------------------------------------------------------
-  const VUES = ["analyse", "fichiers", "masse", "session", "diagnostic", "sources"];
+  const VUES = ["triage", "analyse", "fichiers", "masse", "session", "diagnostic", "sources"];
 
   function montre(vue, sansHistorique) {
-    if (VUES.indexOf(vue) === -1) vue = "analyse";
+    if (VUES.indexOf(vue) === -1) vue = "triage";
     $$(".vue").forEach(v => v.classList.toggle("active", v.id === "vue-" + vue));
     $$(".onglet").forEach(o => o.classList.toggle("actif", o.dataset.vue === vue));
 
@@ -1268,6 +1268,7 @@
       history.pushState({ vue: vue }, "", "#" + vue);
     }
 
+    window.OctupusTriage.activer(vue === "triage");
     if (vue === "session") { chargeSession(); chargeJournal(); }
     if (vue === "sources") chargeSources();
     if (vue === "diagnostic" && !$("#zone-diag").innerHTML.trim()) lanceDiagnostic();
@@ -1310,6 +1311,7 @@
     initFichiers();
     initMasse();
     initSession();
+    window.OctupusTriage.demarrer();
 
     P().brancherCopie();
     P().brancherExports();
@@ -1354,6 +1356,9 @@
       $("#saisie-ioc").dispatchEvent(new Event("input"));
       P().toast(T("link.review"), "info");
     }
+
+    // La vue d'accueil est le triage : elle se charge d'office.
+    if (($(".vue.active") || {}).id === "vue-triage") window.OctupusTriage.activer(true);
 
     majStats();
     setInterval(majStats, 30000);

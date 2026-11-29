@@ -56,7 +56,7 @@ async def test_le_serveur_demarre_et_repond():
             assert resultat.server_info.version == "1.0.0"
 
 
-async def test_les_neuf_outils_sont_annonces():
+async def test_les_douze_outils_sont_annonces():
     transport, Session = await _session()
     async with transport as (read, write):
         async with Session(read, write) as session:
@@ -64,7 +64,7 @@ async def test_les_neuf_outils_sont_annonces():
             outils = await session.list_tools()
 
     noms = sorted(t.name for t in outils.tools)
-    assert len(noms) == 9, f"9 outils attendus, {len(noms)} annonces : {noms}"
+    assert len(noms) == 12, f"12 outils attendus, {len(noms)} annonces : {noms}"
     assert noms == sorted([
         "threat_intel_analyze_file",
         "threat_intel_analyze_pcap",
@@ -75,6 +75,10 @@ async def test_les_neuf_outils_sont_annonces():
         "threat_intel_check_url",
         "threat_intel_generate_report",
         "threat_intel_static_analysis",
+        # poste d'analyste SOC : lecture et triage, jamais d'approbation
+        "threat_intel_alert_note",
+        "threat_intel_triage_alert",
+        "threat_intel_triage_queue",
     ])
 
 

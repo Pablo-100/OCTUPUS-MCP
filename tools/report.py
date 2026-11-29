@@ -209,7 +209,10 @@ def generate(analyses: list[Analysis], *, out_path: str | Path | None = None,
     story.append(Paragraph("Indicateurs analyses", h2))
     rows = [["Indicateur", "Type", "Score", "Classement", "Conf.", "Sources"]]
     for a in ordered:
-        value = a.ioc.value if len(a.ioc.value) <= 46 else a.ioc.value[:43] + "..."
+        # La colonne mesure 68 mm : en Courier 7,5 pt (1,59 mm par caractere),
+        # 39 caracteres au plus y tiennent, marges comprises. Au-dela, une
+        # empreinte complete debordait sur la colonne voisine.
+        value = a.ioc.value if len(a.ioc.value) <= 38 else a.ioc.value[:35] + "..."
         rows.append([
             value, a.ioc.type.value, f"{a.score:.0f}",
             a.band.replace("_", " "), f"{a.confidence:.0%}",

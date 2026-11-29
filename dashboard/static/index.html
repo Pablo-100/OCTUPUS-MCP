@@ -7,6 +7,7 @@
 <link rel="icon" href="/static/octupus-32.png" sizes="32x32" type="image/png">
 <link rel="icon" href="/static/octupus-64.png" sizes="64x64" type="image/png">
 <link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/triage.css">
 </head>
 <body>
 
@@ -34,7 +35,11 @@
     </div>
 
     <nav class="nav" aria-label="Sections">
-      <button class="onglet actif" data-vue="analyse" type="button">
+      <button class="onglet actif" data-vue="triage" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4.5h14M5.5 9.5h9M8 14.5h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <span data-i18n="nav.triage">Triage</span>
+      </button>
+      <button class="onglet" data-vue="analyse" type="button">
         <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M13 13 L18 18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
         <span data-i18n="nav.analyse">Analyse</span>
       </button>
@@ -75,8 +80,65 @@
   <!-- ============ CONTENU ============ -->
   <main class="scene">
 
+    <!-- ---- Triage ---- -->
+    <section class="vue active" id="vue-triage">
+      <header class="entete">
+        <div>
+          <p class="sur-titre" data-i18n="tr.eyebrow">SOC workbench</p>
+          <h1 data-i18n="tr.title">Triage queue</h1>
+        </div>
+        <div class="tr-actions">
+          <label class="tr-analyste"><span data-i18n="tr.analyst">Analyst</span>
+            <input id="tr-nom" type="text" maxlength="40" autocomplete="off" spellcheck="false"></label>
+          <button class="bouton-fantome" type="button" id="tr-btn-releve" data-i18n="tr.handoff">Shift handoff</button>
+          <button class="bouton-secondaire" type="button" id="tr-btn-ajout" data-i18n="tr.add">Add alerts</button>
+        </div>
+      </header>
+
+      <div class="stats-vives tr-stats" id="tr-stats"></div>
+
+      <div class="tr-filtres" role="tablist">
+        <button type="button" class="actif" data-tr-vue="open"><span data-i18n="tr.open">Open</span> <span class="tr-n"></span></button>
+        <button type="button" data-tr-vue="noise"><span data-i18n="tr.noise">Noise</span> <span class="tr-n"></span></button>
+        <button type="button" data-tr-vue="closed"><span data-i18n="tr.closed">Closed</span> <span class="tr-n"></span></button>
+      </div>
+
+      <div class="tr-grille">
+        <div class="tr-file" id="tr-file"></div>
+        <div class="tr-detail" id="tr-detail"></div>
+      </div>
+
+      <dialog id="tr-dialogue-ajout">
+        <form id="tr-form-ajout" method="dialog">
+          <h3 data-i18n="tr.addTitle">Add alerts</h3>
+          <p class="tr-aide" data-i18n="tr.addHelp"></p>
+          <textarea id="tr-texte" rows="8" data-i18n-ph="tr.addPh"></textarea>
+          <div class="tr-boutons">
+            <label class="tr-liste"><span data-i18n="tr.addTlp">TLP</span>
+              <select id="tr-tlp">
+                <option value="" data-i18n="tr.tlpDefault">policy default</option>
+                <option value="GREEN">GREEN</option><option value="AMBER">AMBER</option><option value="RED">RED</option>
+              </select></label>
+            <button class="bouton-primaire" type="submit" data-i18n="tr.addSubmit">Triage</button>
+            <button class="bouton-fantome" type="button" data-tr-fermer data-i18n="tr.cancel">Cancel</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="tr-dialogue-releve">
+        <h3 data-i18n="tr.handoffTitle">Shift handoff</h3>
+        <label class="tr-liste"><span data-i18n="tr.hours">Period</span>
+          <select id="tr-heures"><option value="8">8 h</option><option value="12" selected>12 h</option><option value="24">24 h</option></select></label>
+        <pre id="tr-releve-texte"></pre>
+        <div class="tr-boutons">
+          <button class="bouton-primaire" type="button" id="tr-btn-copier-releve" data-i18n="tr.copy">Copy</button>
+          <button class="bouton-fantome" type="button" data-tr-fermer data-i18n="tr.close">Close</button>
+        </div>
+      </dialog>
+    </section>
+
     <!-- ---- Analyse ---- -->
-    <section class="vue active" id="vue-analyse">
+    <section class="vue" id="vue-analyse">
       <header class="entete">
         <div>
           <p class="sur-titre" data-i18n="an.eyebrow">Investigation</p>
@@ -334,6 +396,7 @@
 <script src="/static/pro.js"></script>
 <script src="/static/detail.js"></script>
 <script src="/static/fichiers.js"></script>
+<script src="/static/triage.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

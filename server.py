@@ -1,6 +1,9 @@
 """Serveur MCP de Threat Intelligence — point d'entree.
 
-Expose neuf outils a un client d'intelligence artificielle (Claude Desktop).
+Expose neuf outils d'analyse a un client d'intelligence artificielle (Claude
+Desktop), plus trois outils de triage SOC (soc/mcp_tools.py) : deposer une
+alerte, lire la file, obtenir la note de ticket. Aucun ne peut approuver une
+reponse ni rendre un verdict — ces gestes restent a l'analyste.
 Le serveur tourne en local, sans machine virtuelle ni conteneur, et
 communique par entree/sortie standard.
 
@@ -593,6 +596,8 @@ async def _tool_generate_report(args: dict) -> dict:
     }
 
 
+from soc import mcp_tools as _soc_tools  # noqa: E402  (apres les gardes)
+
 _HANDLERS = {
     "threat_intel_check_ip": _tool_check_ip,
     "threat_intel_check_domain": _tool_check_domain,
@@ -603,6 +608,7 @@ _HANDLERS = {
     "threat_intel_static_analysis": _tool_static_analysis,
     "threat_intel_bulk_analyze": _tool_bulk_analyze,
     "threat_intel_generate_report": _tool_generate_report,
+    **_soc_tools.HANDLERS,
 }
 
 
@@ -696,7 +702,7 @@ def _describe(name: str) -> str:
     for d in _tool_definitions():
         if d["name"] == name:
             return d["description"]
-    return ""
+    return _soc_tools.DESCRIPTIONS.get(name, "")
 
 
 def _render(payload: dict) -> str:
@@ -744,7 +750,7 @@ async def _lifespan(_srv):
 
 
 def build_server():
-    """Construit le serveur MCP et enregistre les neuf outils."""
+    """Construit le serveur MCP et enregistre les outils (9 d'analyse, 3 de triage)."""
     from mcp.server.mcpserver import MCPServer
 
     srv = MCPServer(name=SERVER_NAME, version=SERVER_VERSION,
@@ -861,6 +867,45 @@ def build_server():
             "analyst": analyst,
             "output_path": output_path or None,
         }))
+
+    # -- poste d'analyste SOC : file de triage ------------------------------
+    @srv.tool(name="threat_intel_triage_alert",
+              description=_describe("threat_intel_triage_alert"))
+    async def triage_alert(
+        alert: Annotated[str, Field(
+            description="Alerte : JSON d'un SIEM (Wazuh...) ou texte libre "
+                        "(extrait de journal, rapport, liste d'indicateurs).")],
+        tlp: Tlp = "CLEAR",
+        wait_seconds: Annotated[int, Field(
+            ge=0, le=60,
+            description="Secondes d'attente de l'enrichissement.")] = 40,
+    ) -> str:
+        return _render(await dispatch(
+            "threat_intel_triage_alert",
+            {"alert": alert, "tlp": tlp, "wait_seconds": wait_seconds}))
+
+    @srv.tool(name="threat_intel_triage_queue",
+              description=_describe("threat_intel_triage_queue"))
+    async def triage_queue(
+        view: Annotated[Literal["open", "noise", "closed", "all"], Field(
+            description="Vue : open (a traiter), noise (ecartees), closed, all.")
+            ] = "open",
+        limit: Annotated[int, Field(
+            ge=1, le=50, description="Nombre d'alertes rendues.")] = 10,
+    ) -> str:
+        return _render(await dispatch(
+            "threat_intel_triage_queue", {"view": view, "limit": limit}))
+
+    @srv.tool(name="threat_intel_alert_note",
+              description=_describe("threat_intel_alert_note"))
+    async def alert_note(
+        alert_id: Annotated[str, Field(
+            description="Identifiant d'une alerte de la file.")],
+        lang: Annotated[Literal["en", "fr"], Field(
+            description="Langue de la note.")] = "en",
+    ) -> str:
+        return _render(await dispatch(
+            "threat_intel_alert_note", {"alert_id": alert_id, "lang": lang}))
 
     return srv
 

@@ -1,0 +1,126 @@
+/* ====================================================================
+   OCTUPUS MCP — vue Triage. Reprend les jetons de app.css (aucune
+   couleur nouvelle) ; ne redefinit rien d'existant.
+   ==================================================================== */
+#vue-triage{max-width:1560px}
+
+.tr-actions{display:flex; gap:10px; align-items:center; flex-wrap:wrap}
+.tr-analyste{display:flex; align-items:center; gap:8px; font-size:12px; color:var(--encre-2)}
+.tr-analyste input{
+  width:140px; padding:8px 10px; font:inherit; color:var(--encre);
+  background:rgba(10,14,26,.6); border:1px solid var(--trait-neutre); border-radius:var(--r-s);
+}
+.tr-analyste input:focus{outline:none; border-color:var(--trait-fort); box-shadow:var(--lueur)}
+
+.tr-stats{display:flex; gap:14px; flex-wrap:wrap; margin:-6px 0 16px}
+.tr-filtres{display:flex; gap:6px; margin-bottom:14px}
+.tr-filtres button{
+  display:inline-flex; gap:8px; align-items:center; cursor:pointer;
+  padding:8px 14px; font:inherit; font-size:13px; color:var(--encre-2);
+  background:var(--voile); border:1px solid var(--trait-neutre); border-radius:999px;
+}
+.tr-filtres button:hover{color:var(--encre); border-color:var(--trait-fort)}
+.tr-filtres button.actif{color:var(--cyan); border-color:var(--trait-fort); background:rgba(0,212,255,.1)}
+.tr-n{font-family:var(--mono); font-size:11px; opacity:.85}
+
+.tr-grille{display:grid; grid-template-columns:minmax(340px,5fr) 7fr; gap:18px; align-items:start}
+.tr-file, .tr-detail{
+  background:var(--verre); border:1px solid var(--trait-neutre);
+  border-radius:var(--r); backdrop-filter:blur(12px);
+}
+.tr-file{padding:8px; max-height:calc(100vh - 250px); overflow:auto; display:flex; flex-direction:column; gap:4px}
+.tr-detail{padding:22px; max-height:calc(100vh - 250px); overflow:auto}
+.tr-vide{margin:18px; color:var(--encre-3); font-size:13px}
+
+.tr-item{
+  display:flex; gap:12px; align-items:flex-start; width:100%; text-align:left; cursor:pointer;
+  padding:11px 12px; font:inherit; color:var(--encre);
+  background:transparent; border:1px solid transparent; border-radius:var(--r-s);
+}
+.tr-item:hover{background:var(--voile)}
+.tr-item.choisi{background:rgba(0,212,255,.08); border-color:var(--trait-fort)}
+.tr-corps{display:flex; flex-direction:column; gap:5px; min-width:0; flex:1}
+.tr-titre{font-size:13.5px; font-weight:600; line-height:1.35; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical}
+.tr-meta{display:flex; gap:9px; flex-wrap:wrap; align-items:center; font-size:11.5px; color:var(--encre-2); margin:0}
+.tr-age{font-family:var(--mono); font-size:11px; color:var(--encre-3); flex:none}
+
+.tr-prio{
+  flex:none; min-width:38px; text-align:center; padding:6px 0; border-radius:9px;
+  font-family:var(--mono); font-weight:700; font-size:15px; color:var(--c);
+  background:color-mix(in srgb, var(--c) 14%, transparent);
+  border:1px solid color-mix(in srgb, var(--c) 45%, transparent);
+}
+.tr-decision{
+  padding:2px 8px; border-radius:999px; font-size:10.5px; font-weight:600; letter-spacing:.04em;
+  text-transform:uppercase; color:var(--c);
+  background:color-mix(in srgb, var(--c) 13%, transparent);
+}
+.tr-pire{font-family:var(--mono)}
+.tr-sans{color:var(--encre-3)}
+.tr-rescore{color:var(--probable)}
+.tr-action{color:var(--violet)}
+.tr-prop{color:var(--cyan)}
+.tr-tlp{font-family:var(--mono); font-size:10.5px; padding:1px 7px; border:1px solid var(--trait-neutre); border-radius:5px}
+
+.tr-d-tete{display:flex; gap:14px; align-items:flex-start; margin-bottom:6px}
+.tr-d-tete h2{margin:0 0 6px; font-size:19px; line-height:1.3}
+.tr-bloc{margin-top:20px; padding-top:16px; border-top:1px solid var(--trait-neutre)}
+.tr-bloc h3{
+  margin:0 0 10px; font-size:11px; letter-spacing:.16em; text-transform:uppercase;
+  color:var(--cyan); font-weight:600; opacity:.9;
+}
+.tr-aide{margin:0 0 8px; font-size:12px; color:var(--encre-3)}
+.tr-raisons{margin:0; padding-left:18px; display:flex; flex-direction:column; gap:5px; font-size:13px; color:var(--encre-2); line-height:1.5}
+
+.tr-ioc{padding:11px 12px; margin-bottom:8px; border:1px solid var(--trait-neutre); border-radius:var(--r-s); background:rgba(10,14,26,.35)}
+.tr-ioc-tete{display:flex; gap:10px; align-items:center; flex-wrap:wrap}
+.tr-ioc code{font-family:var(--mono); font-size:13px; cursor:copy; word-break:break-all}
+.tr-type{font-size:11px; color:var(--encre-3)}
+.tr-score{
+  margin-left:auto; font-family:var(--mono); font-weight:700; color:var(--c);
+  padding:2px 9px; border-radius:7px; background:color-mix(in srgb, var(--c) 13%, transparent);
+}
+.tr-bande{font-size:11.5px; font-weight:600}
+.tr-ioc-corps{display:flex; gap:10px; flex-wrap:wrap; margin-top:7px; font-size:11.5px; color:var(--encre-2); align-items:center}
+.tr-mitre, .tr-famille{font-family:var(--mono); font-size:10.5px; padding:1px 7px; border-radius:5px; background:rgba(168,85,247,.14); color:#c9a1f7}
+.tr-famille{background:rgba(255,140,66,.14); color:var(--probable)}
+.tr-preuve{margin:7px 0 0; font-size:12px; color:var(--encre-2); line-height:1.5}
+.tr-marques{display:flex; gap:6px; flex-wrap:wrap; margin-top:8px}
+.tr-marque{font-size:11px; padding:2px 8px; border-radius:6px; background:var(--voile); border:1px solid var(--trait-neutre); color:var(--encre-2)}
+.tr-marque.ok{color:var(--benin); border-color:rgba(0,229,160,.4)}
+.tr-marque.ko{color:var(--confirme); border-color:rgba(255,71,87,.45)}
+
+.tr-ligne-action{display:flex; justify-content:space-between; gap:12px; align-items:center; flex-wrap:wrap; padding:9px 0; font-size:13px}
+.tr-ligne-action code{font-family:var(--mono)}
+.tr-boutons{display:flex; gap:8px; flex-wrap:wrap; margin-top:10px}
+.tr-verdicts{display:flex; gap:8px; flex-wrap:wrap}
+.tr-liste{display:flex; gap:10px; align-items:center; margin:12px 0 8px; font-size:12.5px; color:var(--encre-2)}
+.tr-liste select, #vue-triage dialog select{
+  padding:7px 10px; font:inherit; color:var(--encre);
+  background:rgba(10,14,26,.8); border:1px solid var(--trait-neutre); border-radius:var(--r-s);
+}
+#tr-note, #tr-texte{
+  width:100%; box-sizing:border-box; padding:10px 12px; font:inherit; font-size:13px; color:var(--encre);
+  background:rgba(10,14,26,.6); border:1px solid var(--trait-neutre); border-radius:var(--r-s); resize:vertical;
+}
+#tr-note:focus, #tr-texte:focus{outline:none; border-color:var(--trait-fort); box-shadow:var(--lueur)}
+.tr-journal{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:5px; font-size:12px; color:var(--encre-2)}
+.tr-journal time{font-family:var(--mono); color:var(--encre-3); margin-right:6px}
+
+#vue-triage dialog{
+  width:min(680px, 92vw); padding:22px; color:var(--encre);
+  background:var(--fond-2); border:1px solid var(--trait-fort); border-radius:var(--r);
+  box-shadow:var(--ombre);
+}
+#vue-triage dialog::backdrop{background:rgba(5,8,16,.7); backdrop-filter:blur(3px)}
+#vue-triage dialog h3{margin:0 0 12px}
+#tr-releve-texte{
+  white-space:pre-wrap; max-height:52vh; overflow:auto; padding:14px; margin:12px 0;
+  font-family:var(--mono); font-size:12px; line-height:1.55;
+  background:rgba(10,14,26,.6); border:1px solid var(--trait-neutre); border-radius:var(--r-s);
+}
+
+@media (max-width:980px){
+  .tr-grille{grid-template-columns:1fr}
+  .tr-file, .tr-detail{max-height:none}
+}

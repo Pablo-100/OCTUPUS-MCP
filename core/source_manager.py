@@ -138,8 +138,13 @@ def _should_stop(results: list[SourceResult], candidates: list) -> bool:
         return False
 
     # Un signal fort et concordant justifie de ne pas depenser du quota.
+    # « Concordant » suppose au moins DEUX vrais verdicts : un « absent de ma
+    # liste » (silence d'une source specialisee) n'en est pas un. Quatre
+    # silences autour d'une seule source forte arretaient la descente avant
+    # VirusTotal, et le score restait dilue a 41 au lieu de 76.
     strong = [r for r in responding if r.score >= 0.85]
-    if strong and len(responding) >= config.EARLY_STOP_MIN_SOURCES:
+    verdicts = [r for r in responding if not r.narrow_miss]
+    if strong and len(verdicts) >= 2:
         return True
     # A l'inverse, un faisceau de sources concordantes et propres suffit
     # aussi : inutile de bruler du quota VirusTotal pour confirmer un

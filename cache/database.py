@@ -126,6 +126,19 @@ def get_fernet() -> Fernet:
     return _fernet_partage
 
 
+def derived_key(contexte: str) -> bytes:
+    """Cle d'identification derivee de la cle de chiffrement, par contexte.
+
+    Sert aux condensats d'indicateurs hors du cache (base du SOC) : meme
+    garantie que pour le cache, un condensat n'est calculable que par qui
+    possede la cle. Un contexte distinct par usage evite qu'un condensat de
+    l'un soit rejouable dans l'autre.
+    """
+    return hashlib.sha256(
+        f"threat-intel/{contexte}|".encode("utf-8") + _load_or_create_key()
+    ).digest()
+
+
 class ThreatCache:
     """Cache chiffre, a duree de vie differenciee par type d'IOC."""
 

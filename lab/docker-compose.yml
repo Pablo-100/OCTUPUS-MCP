@@ -1,0 +1,21 @@
+# Victime et attaquant du laboratoire, sur le reseau de la pile Wazuh.
+# Aucun port publie : rien n'est joignable hors de Docker.
+name: octupus-lab
+
+services:
+  web01:
+    build: ./victim
+    container_name: web01
+    hostname: web01
+    networks: [wazuh]
+
+  attacker:
+    build: ./attacker
+    container_name: attacker
+    hostname: attacker
+    networks: [wazuh]
+
+networks:
+  wazuh:
+    name: single-node_default
+    external: true

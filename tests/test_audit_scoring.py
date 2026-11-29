@@ -376,6 +376,25 @@ def test_cinq_listes_specialisees_muettes_ne_font_pas_un_verdict_sain():
     assert source_manager._should_stop(resultats, candidats) is False
 
 
+def test_un_signal_fort_isole_au_milieu_de_silences_ne_ferme_pas_la_descente():
+    """Une seule source forte entouree de listes specialisees muettes n'est
+    pas un faisceau concordant : on continue jusqu'a la source a quota."""
+    from core import source_manager
+    resultats = _muettes("malwarebazaar", "threatfox", "urlhaus", "cape_sandbox")
+    resultats.append(_src("otx", 0.9, niveau=SourceLevel.KEYED_API))
+    candidats = [_Cand(r.source) for r in resultats] + [_Cand("virustotal")]
+    assert source_manager._should_stop(resultats, candidats) is False
+
+
+def test_deux_verdicts_dont_un_fort_arretent_la_descente():
+    from core import source_manager
+    resultats = _muettes("urlhaus", "threatfox")
+    resultats += [_src("feodo", 0.95, niveau=SourceLevel.LOCAL_FEED),
+                  _src("dnsbl", 0.5)]
+    candidats = [_Cand(r.source) for r in resultats]
+    assert source_manager._should_stop(resultats, candidats) is True
+
+
 def test_un_consensus_propre_avec_une_source_generaliste_arrete_toujours_la_descente():
     """L'economie de quota des IP et domaines propres est conservee : trois
     listes specialisees muettes ET une source generaliste propre suffisent."""

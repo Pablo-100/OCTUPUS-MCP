@@ -35,6 +35,8 @@ import config  # noqa: E402
 import server as mcp_server  # noqa: E402
 from core import http_client, narrator, source_manager, validators  # noqa: E402
 from core.rate_limiter import limiter  # noqa: E402
+from soc import auth as soc_auth  # noqa: E402
+from soc import settings as soc_settings  # noqa: E402
 from tools import feeds, mitre  # noqa: E402
 
 log = logging.getLogger("octupus.dashboard")
@@ -66,13 +68,35 @@ _METHODES_A_EFFET = {"POST", "PUT", "PATCH", "DELETE"}
 _TYPES_ACCEPTES = {"application/json", "multipart/form-data"}
 
 
+_PUBLIC_SANS_JETON = ("/static",)
+
+
+def _est_page_publique(chemin: str) -> bool:
+    """L'interface elle-meme (page et ressources) se charge sans jeton : le
+    navigateur ne peut pas en poser un sur une navigation. Elle ne contient
+    aucune donnee ; chaque appel d'API, lui, est controle."""
+    return chemin == "/" or chemin.startswith(_PUBLIC_SANS_JETON)
+
+
 @web.middleware
 async def securite(request: web.Request, handler):
+    nom = validators.hote_de(request.headers.get("Host", ""))
+    acteur = soc_auth.acteur_du_jeton(request)
+
     # 1. Le nom sous lequel on nous joint. Un site hostile rebinde SON nom :
     #    l'en-tete Host porte alors ce nom, jamais 127.0.0.1 ni localhost.
-    if validators.hote_de(request.headers.get("Host", "")) not in HOTES_AUTORISES:
-        return _json({"error": "Hote non autorise : le tableau de bord n'est "
-                               "joignable que par 127.0.0.1 ou localhost."}, 403)
+    #
+    #    Un deploiement SOC joint le service par un autre nom (SOC_ALLOWED_HOSTS).
+    #    Ces noms-la n'ouvrent QUE sur presentation d'un jeton valide : une page
+    #    hostile ne peut pas le connaitre, donc le rebinding ne gagne rien.
+    if nom not in HOTES_AUTORISES:
+        if nom not in soc_settings.allowed_hosts():
+            return _json({"error": "Hote non autorise : le tableau de bord n'est "
+                                   "joignable que par 127.0.0.1 ou localhost."}, 403)
+        if acteur is None and not _est_page_publique(request.path):
+            return _json({"error": "Jeton d'acces requis.",
+                          "detail": "Authorization: Bearer <jeton>"}, 401)
+    request[soc_auth.CLE_ACTEUR] = acteur or soc_auth.acteur_local(request)
 
     # 2. L'origine de la page qui emet la requete, quand le navigateur la
     #    declare (toujours, sur une requete a effet venue d'une page).
@@ -534,6 +558,10 @@ def build_app() -> web.Application:
     from dashboard import routes_pro
     routes_pro.enregistrer(app)
 
+    # Couche SOC : file de triage, memoire, retour vers le SIEM
+    from soc import api as soc_api
+    soc_api.enregistrer(app)
+
     app.on_cleanup.append(_fermeture)
     return app
 
@@ -551,27 +579,60 @@ def main() -> None:
     from dashboard.routes_pro import purger_recus
     purger_recus()
 
+    hote, port = soc_settings.bind_host(), soc_settings.bind_port()
+    tls = soc_settings.tls_files()
+    local = soc_settings.est_bouclage(hote)
+
+    # Sortir du bouclage change le modele de menace : le service n'est plus
+    # protege par la machine, il l'est par son jeton. Pas de jeton solide,
+    # pas de demarrage — mieux vaut un refus net qu'une API ouverte au reseau.
+    if not local:
+        faibles = [a for t, a in soc_settings.api_tokens().items()
+                   if len(t) < soc_settings.JETON_LONGUEUR_MIN]
+        if not soc_settings.api_tokens() or faibles:
+            raise SystemExit(
+                f"Refus de demarrer sur {hote} : un jeton d'au moins "
+                f"{soc_settings.JETON_LONGUEUR_MIN} caracteres est exige "
+                "(SOC_API_TOKEN ou SOC_API_TOKENS) des que le service quitte "
+                "127.0.0.1. Generer : python -c \"import secrets; "
+                "print(secrets.token_urlsafe(32))\"")
+        if tls is None:
+            print("  AVERTISSEMENT : service expose sans TLS (SOC_TLS_CERT / "
+                  "SOC_TLS_KEY). Le jeton transite en clair ; a n'utiliser que "
+                  "derriere un proxy TLS ou sur un reseau d'administration.")
+
+    ssl_context = None
+    if tls is not None:
+        import ssl
+        ssl_context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
+        ssl_context.load_cert_chain(*tls)
+
     inventaire = source_manager.source_inventory()
-    url = f"http://{HOTE}:{PORT}"
+    url = f"{'https' if ssl_context else 'http'}://{hote}:{port}"
+    portee = ("Ecoute sur 127.0.0.1 uniquement — rien ne sort du poste." if local
+              else f"Ecoute sur {hote} — acces par jeton, journal d'audit actif.")
     print(f"""
    ___   ____ _____ _   _ ____  _   _ ____
-  / _ \\ / ___|_   _| | | |  _ \\| | | / ___|    M C P
- | | | | |     | | | | | | |_) | | | \\___ \\
+  / _ \ / ___|_   _| | | |  _ \| | | / ___|    M C P
+ | | | | |     | | | | | | |_) | | | \___ \
  | |_| | |___  | | | |_| |  __/| |_| |___) |
-  \\___/ \\____| |_|  \\___/|_|    \\___/|____/
+  \___/ \____| |_|  \___/|_|    \___/|____/
 
-  Tableau de bord local  ·  {len(inventaire)} sources
+  Tableau de bord + API SOC  ·  {len(inventaire)} sources
   {url}
 
-  Ecoute sur 127.0.0.1 uniquement — rien ne sort du poste.
+  {portee}
   Ctrl+C pour arreter.
 """)
-    try:
-        webbrowser.open(url)
-    except Exception:
-        pass
+    if local:
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
 
-    web.run_app(build_app(), host=HOTE, port=PORT, print=lambda *a: None)
+    web.run_app(build_app(), host=hote, port=port, ssl_context=ssl_context,
+                print=lambda *a: None)
 
 
 if __name__ == "__main__":

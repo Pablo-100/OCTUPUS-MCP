@@ -1,0 +1,45 @@
+<!-- /var/ossec/etc/rules/0900-octupus_rules.xml
+     Regles sur les evenements reinjectes par custom-octupus (integration=octupus).
+     100900 est le parent ; les suivants relevent le niveau selon la decision
+     calculee par OCTUPUS (score deterministe, jamais un modele de langage). -->
+<group name="octupus,">
+  <rule id="100900" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="integration">octupus</field>
+    <description>OCTUPUS: alerte enrichie.</description>
+    <options>no_full_log</options>
+  </rule>
+
+  <rule id="100901" level="12">
+    <if_sid>100900</if_sid>
+    <field name="octupus.decision">escalate</field>
+    <description>OCTUPUS: escalade recommandee (priorite $(octupus.priority), indicateur $(octupus.worst_indicator), score $(octupus.worst_score)).</description>
+    <mitre>
+      <id>T1071</id>
+    </mitre>
+    <group>octupus_escalate,</group>
+  </rule>
+
+  <rule id="100902" level="8">
+    <if_sid>100900</if_sid>
+    <field name="octupus.decision">investigate</field>
+    <description>OCTUPUS: a enqueter (priorite $(octupus.priority)).</description>
+    <group>octupus_investigate,</group>
+  </rule>
+
+  <rule id="100903" level="0">
+    <if_sid>100900</if_sid>
+    <field name="octupus.decision">likely_false_positive</field>
+    <description>OCTUPUS: faux positif probable, alerte d'origine ecartee de la file.</description>
+    <group>octupus_noise,</group>
+  </rule>
+
+  <!-- Evenements ecrits par le canal ndjson (retour d'information). -->
+  <rule id="100910" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="integration">octupus</field>
+    <field name="event">verdict</field>
+    <description>OCTUPUS: verdict analyste $(analyst_verdict) sur l'alerte $(alert_id).</description>
+    <group>octupus_verdict,</group>
+  </rule>
+</group>
